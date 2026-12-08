@@ -52,12 +52,22 @@ quotes).
   the offer keeps the key, so limits survive republishing.
 - **Quote lifetime.** A quote is valid for 15 minutes. Redeeming a valid quote
   reuses its version. An expired quote is re-priced under the active version.
-- **Tie-break** (D2). In order: lower total; higher sum of priorities, each
-  applied rule counted once; at the smallest rule ID where the two solutions
-  apply a rule a different number of times, prefer more applications; at the
-  smallest (rule ID, SKU) key where units consumed differ, prefer the larger
-  count. Each step settles at a key that belongs to exactly one component, so
-  solving components separately gives the same answer as solving the whole cart.
+- **Tie-break** (D2, D27). Between item-level solutions, in order:
+  1. lower total;
+  2. higher **priority score**: the sum, over every discounted unit, of the
+     priority of the rule covering it (a priority-50 bundle over 2 units scores
+     100; two priority-30 per-unit rules score 60);
+  3. at the smallest rule ID applied a different number of times, prefer more
+     applications;
+  4. at the smallest (rule ID, SKU) key where units consumed differ, prefer the
+     larger count.
+
+  Steps 1–2 add up per unit; steps 3–4 settle at a key that belongs to exactly
+  one component. So solving components separately gives the same winner as
+  solving the whole cart, and the per-unit leaf rule in branch-and-bound (max
+  saving → max priority → min rule ID) is exact. The proof is in D27.
+  Order-level rules use no units, so inside the order stage they compare on
+  priority once each.
 - **Out of scope.** Authentication, tax, multi-currency carts, a real payment
   provider.
 
@@ -293,7 +303,7 @@ crossed.
 | `application` | `QuoteService`, `RedemptionService`, `PublishService`, `ReplayService`; transactions live here | `pricing.core`, `registry`, `limits`, `persistence` |
 | `pricing.model` | `Rule`, `Benefit`, `Condition`, `Scope`, `Cart`, `UnitPool`, `Application` (immutable records, plain data, D6) | nothing |
 | `pricing.compile` | `RuleParser`, `RuleValidator`, `RuleCompiler`, `CompiledRuleSet` | `pricing.model` |
-| `pricing.solve` | `ComponentSplitter`, `CandidateGenerator` (+ `OfferEnumerator`), `GreedySolver`, `BranchAndBoundSolver`, `OrderStage` | `pricing.model`, `pricing.money` |
+| `pricing.solve` | `CandidateGenerator` (+ `OfferEnumerator`), `ComponentSplitter`, `GreedySolver`, `BranchAndBoundSolver` (+ `GroupChoices`), `SolutionOrder` (the D2 tie-break), `ItemSearch` (runs candidates → split → solve), `OrderStage` | `pricing.model`, `pricing.money` |
 | `pricing.money` | `LargestRemainderAllocator`, rounding helpers | nothing |
 | `pricing.trace` | `TraceBuilder`, `RejectionReason`, `CanonicalJson`, `ResultHasher` | `pricing.model` |
 | `pricing.core` | `PricingEngine` running the pipeline, `InvariantGuard` | all `pricing.*` |
@@ -327,6 +337,9 @@ public sealed interface Condition permits NthVisitInMonth {
 
 // One concrete way to apply a rule: how many units of each SKU it uses and what it saves
 public record Application(Rule rule, List<Integer> consumed, long savingMinor) {}   // D18
+
+// No Solver interface (D26): one production solver; the brute-force oracle is test code.
+public static SearchResult ItemSearch.solve(UnitPool pool, List<Rule> rules, long nodeBudget);
 
 public final class CompiledRuleSet {          // built once per publish, never mutated
     final long versionId;
@@ -368,10 +381,13 @@ record and a `case`, and the compiler flags any missing case (D6).
       in the component, enumerate one of those rules or none (D10).
    3. Branch on how many times each multi-unit application (bundle, buy X get
       Y) is used, in order of saving descending, then rule ID.
-   4. At a leaf, give every remaining unit its best per-unit rule. This is
-      exact, because per-unit rules do not interact once groups are fixed.
+   4. At a leaf, give every remaining unit its best per-unit rule: max saving,
+      then max priority, then min rule ID. This is exact for the total and for
+      the whole tie-break, because per-unit rules do not interact once groups
+      are fixed (D27).
    5. Prune with the bound below. Stop at 50,000 nodes and return the
-      best-so-far answer with `searchTruncated = true`.
+      best-so-far answer with `searchTruncated = true`. The budget is per quote
+      and shared by its components, which are solved in cart order (D25).
 6. **Order stage** (D9, D23). Among order-level rules whose `minGrossMinor` is
    met, pick the best per exclusivity group (a `null` group is its own group),
    ranked by the exact value `net×bp + 10000×fixed`, then higher priority, then
@@ -501,7 +517,7 @@ as greedy, and is flagged `searchTruncated` in the trace.
 | Layer | What it proves | Tools | Key cases |
 |---|---|---|---|
 | Unit | Each benefit, condition, allocator and tie-break is right in isolation | JUnit 5, AssertJ | Shirts and cap gives 3400; 1,000 over three lines gives 333, 333, 334; exclusivity picks the lower total; refund of the 334 line is 666 |
-| Property-based | The optimiser, spread and order stage hold for thousands of random carts | jqwik | B&B total equals brute force on carts up to 8 units; B&B never worse than greedy; line discounts sum to the total; final total non-decreasing in item-level net (D9); same cart gives the same bytes twice |
+| Property-based | The optimiser, spread and order stage hold for thousands of random carts | jqwik | B&B returns the identical winner as brute force (same total, priority score, applications and units per rule) on carts up to 8 units; B&B never worse than greedy; line discounts sum to the total; final total non-decreasing in item-level net (D9); same cart gives the same bytes twice |
 | Golden | Expected business answers | JUnit parameterised over JSON files | The 40-cart pack, including at least 8 greedy traps, expected values confirmed by brute force |
 | Architecture | The pure core stays pure | ArchUnit | `pricing.*` imports no Spring, JDBC, `java.time.Clock` or I/O |
 | Integration | Real Postgres behaviour, not mocks | Testcontainers (Postgres 16), Spring Boot test | 200 parallel claims on one customer give 1 winner and 1 CONFIRMED claim (D17); expired reservation can be claimed again; duplicate idempotency key returns the stored response; publish swaps atomically mid-load; crash mid-transaction leaves nothing |
