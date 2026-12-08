@@ -1,7 +1,7 @@
 # Decisions log
 
 Every agreed deviation from, or clarification of, the original design doc
-(`P3 Promotion & Pricing Engine — Design Doc.pdf`). `docs/DETAILED_DESIGN.md` is kept in
+(`Design_Doc.pdf` in the repo root). `docs/DETAILED_DESIGN.md` is kept in
 line with these entries.
 
 | # | Date | Decision | Reason |

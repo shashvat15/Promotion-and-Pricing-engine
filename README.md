@@ -15,7 +15,8 @@ Some can be combined, some cannot. This service takes a cart and:
    offer in the same second, only one gets it, even when running on two servers.
 
 More detail:
-- **Design:** [docs/DETAILED_DESIGN.md](docs/DETAILED_DESIGN.md), which matches what is built.
+- **Design doc:** [Design_Doc.pdf](Design_Doc.pdf).
+- **Detailed design:** [docs/DETAILED_DESIGN.md](docs/DETAILED_DESIGN.md), which matches what is built.
 - **Every decision and why:** [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D67).
 - **Test harness:** [harness/README.md](harness/README.md).
 
@@ -428,4 +429,5 @@ harness/              tests the system from outside: k6 scripts, invariant check
 deploy/               nginx.conf, prometheus.yml
 docs/                 DETAILED_DESIGN.md, DECISIONS.md
 docker-compose.yml
+Design_Doc.pdf        the design doc
 ```
