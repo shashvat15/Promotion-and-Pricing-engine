@@ -578,6 +578,7 @@ as greedy, and is flagged `searchTruncated` in the trace.
 | Invalid rule JSON published | Engine crashes at request time | Validate and compile before the publish transaction; a failing draft is rejected with errors and never becomes active |
 | Replica killed mid-redemption | Half-written claim or redemption | One transaction for redemption + claims; rollback leaves nothing; client retries with the same key |
 | Customer abandons after reserving | Offer locked forever | 10-minute reservation; an expired reservation can be taken by the next claim |
+| Redeemed quote no longer reproduces (engine change, tampered row) | Customer charged a price they were never shown | Re-price on the stored basis must match `result_sha256`, else 409 `QUOTE_NOT_REPRODUCIBLE` before any claim (D51) |
 | Payment confirmed after reservation expired | Offer confirmed against someone else's claim | Confirm updates only an unexpired reservation it holds; otherwise `409 RESERVATION_EXPIRED` |
 | Pathological cart explodes the search | p95 breach, thread starvation | 50,000-node budget; never worse than greedy; `searchTruncated` traced and counted |
 | Quote insert fails | Price returned with no audit record | Insert before responding; on failure return 503 with no quote ID |
@@ -614,7 +615,7 @@ as greedy, and is flagged `searchTruncated` in the trace.
 | Redis | The conditional upsert gives atomic claims with expiry in the database that already holds the truth | Claims add one database round trip per limited rule at redemption |
 | Memoised DP solver | Branch-and-bound alone is exact and fast on small components (D5) | None; one algorithm to test and explain |
 | Spend threshold on net subtotal | Keeps the item search and order stage independent | A customer can combine item discounts with a threshold met only before them |
-| Concurrency on Nth-visit | Visits count at confirm; two concurrent orders can both see visit N−1 | A customer can get an Nth-visit offer on two simultaneous orders |
+| Concurrency on Nth-visit (D52) | Visits count at confirm; two concurrent orders can both see visit N−1 | A customer can get an Nth-visit offer on two simultaneous orders. Planned fix: a unique visit-slot claim `(customer, month, n)` at redemption; losing it re-prices with `CONDITION_NOT_MET` |
 | Distributed tracing | Metrics answer the latency question at this scope | Cross-service debugging is harder |
 | Real payment provider, auth, tax | Outside the pricing problem | Mocked in the harness |
 

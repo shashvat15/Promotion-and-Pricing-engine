@@ -20,8 +20,20 @@ Prometheus: http://localhost:9090
 
 ```sh
 cd app
-./mvnw test                          # everything (unit, property, golden, architecture)
+./mvnw test                          # everything; integration tests need Docker running
 ./mvnw test -Dtest=GoldenPackTest    # the 40-cart golden pack (harness/golden/)
 ```
 
-_Work in progress: API, tests and known limits are added phase by phase._
+## Known limits
+
+- **Nth-visit offers under concurrency (D52).** An Nth-visit rule is checked
+  against *confirmed* visits at quote/redemption time. Two orders in flight at
+  once both see N−1 visits, so both can get the Nth-visit discount. The planned
+  fix: claim a unique visit slot `(customer, month, n)` at redemption, the same
+  way limit claims work. Losing the slot re-prices with
+  `CONDITION_NOT_MET:NTH_VISIT_IN_MONTH`. Once-per-30-days limits are **not**
+  affected: they are race-safe.
+- **Fixed 30-day limit window (D35).** `limit.days` must be 30, because the
+  claim SQL uses a fixed window.
+
+_Work in progress: the API guide and full limits list are completed in the last phase._

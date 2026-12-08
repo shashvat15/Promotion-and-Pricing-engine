@@ -240,6 +240,23 @@ class RedemptionTest extends IntegrationTest {
     }
 
     @Test
+    void aQuoteThatNoLongerReproducesIsRefusedNotChargedAtADifferentPrice() {
+        String customer = "repro-" + UUID.randomUUID();
+        String quoteId = quote(customer).get("quoteId").asText();
+        // Stands in for an engine change or a tampered row: the stored hash no longer matches a re-price.
+        jdbc.update("UPDATE quote SET result_sha256 = repeat('0', 64) WHERE quote_id = ?::uuid", quoteId);
+
+        ResponseEntity<String> r = redeem(customer + "-a", quoteId);
+
+        assertThat(r.getStatusCode().value()).isEqualTo(409);
+        assertThat(json(r).get("code").asText()).isEqualTo("QUOTE_NOT_REPRODUCIBLE");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM redemption WHERE requested_quote_id = ?::uuid", Long.class, quoteId))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM customer_offer_limit WHERE customer_id = ?", Long.class, customer))
+                .as("refused before any claim").isZero();
+    }
+
+    @Test
     void badRequestsChangeNothing() {
         String unknownQuote = UUID.randomUUID().toString();
         assertThat(redeem("k-unknown-" + unknownQuote, unknownQuote).getStatusCode().value()).isEqualTo(404);

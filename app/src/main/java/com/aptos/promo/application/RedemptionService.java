@@ -81,6 +81,12 @@ public class RedemptionService {
 
         SortedSet<String> lost = new TreeSet<>();
         PricingOutcome priced = pricer.price(basis, lost);
+        // Re-pricing a valid quote on its own basis must reproduce it exactly. If it does not (an engine
+        // change, a tampered row), refuse rather than charge a price the customer was never shown.
+        if (!expired && !priced.resultSha256().equals(quote.resultSha256())) {
+            throw new ConflictException("QUOTE_NOT_REPRODUCIBLE",
+                    "quote " + quoteId + " no longer reproduces; request a new quote");
+        }
         SortedMap<String, List<String>> claimed;
         while (true) {
             SortedMap<String, List<String>> wanted = limitedRulesByKey(basis.rules(), priced.result());
