@@ -156,6 +156,22 @@ docker run --rm --network promo_default -v "${K6}:/scripts" grafana/k6:0.54.0 ru
 The money and version invariants are checked over **every** stored quote, not a sample. An invariant
 with nothing to check reports FAIL ("not proven"), never a vacuous pass.
 
+### Step 5b (optional): chaos — kill a replica mid-run (≈ 4 min)
+
+`ChaosRun` sends SIGKILL (like `kill -9`) to replica `app1` during 200 concurrent redemptions and
+during 200 quotes/s, restarts it, and then runs every invariant.
+
+| bash | PowerShell |
+|---|---|
+| `app/mvnw -q -f harness/checker/pom.xml compile exec:java -Dexec.mainClass=com.aptos.promo.checker.ChaosRun` | `.\app\mvnw.cmd -q -f harness\checker\pom.xml compile exec:java "-Dexec.mainClass=com.aptos.promo.checker.ChaosRun"` |
+
+✅ **Expect** the following, then `ALL PASS: 8 of 8 invariants hold`:
+
+- **Scenario 1:** `offer won: 1 (must be 1)`, with all 200 confirmed. A few calls are retried with
+  the same Idempotency-Key, and none creates a second redemption.
+- **Scenario 2:** about 0.03% of quotes fail. Those are the requests in flight on the killed
+  replica. The max latency is about 1 s, as nginx fails over within its 1 s connect timeout.
+
 ### Step 6: look around, then stop
 
 - **Prometheus** at http://localhost:9090. Try `pricing_search_truncated_total` or
@@ -208,7 +224,7 @@ Money is always integer minor units (paise); percentages are basis points.
 | Golden pack ([harness/golden](harness/golden/README.md)) | 40 hand-computed carts. Each is checked against the engine, the brute-force optimum and, for the 9 traps, greedy's worse answer. All must complete without truncation |
 | Architecture (ArchUnit) | `pricing.*` must stay pure: no Spring, JDBC, I/O, clock, `now()`, randomness or hash-ordered collections |
 | Integration (Postgres 16 in Docker) | 200 concurrent redemptions → exactly 1 winner; a crash mid-transaction leaves nothing; idempotency under 20 concurrent duplicates; a mid-load publish never mixes versions; the exact `effective_at` boundary; single-flight compile on a stale replica; replay after a publish; a 422 changes nothing |
-| Harness (step 4–5) | The same guarantees against the real 2-replica deployment, through nginx |
+| Harness (steps 4–5b) | The same guarantees against the real 2-replica deployment through nginx, including a replica killed with SIGKILL mid-run |
 
 ## Performance (measured)
 
@@ -248,6 +264,11 @@ cut off by node count, never by time, so the same cart always gets the same answ
   Once-per-30-days limits are **not** affected: they are race-safe.
 - **Fixed 30-day limit window (D35).** `limit.days` must be 30, because the claim SQL uses a fixed
   window.
+- **A replica crash fails its in-flight requests (D61).** When a replica is killed, the requests it
+  is serving at that moment fail: about 0.03% of quotes in the chaos run. nginx does not resend
+  non-idempotent POSTs. Clients retry: a redemption retried with the same Idempotency-Key gets the
+  original result, or starts clean if the crash rolled it back. New requests fail over to the other
+  replica within 1 s. No invariant breaks.
 - **Out of scope:** authentication, tax, multi-currency carts and a real payment provider. Latency
   numbers come from one laptop running every service at once.
 
