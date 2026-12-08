@@ -350,17 +350,18 @@ crossed.
 
 | Package | Contents | Depends on |
 |---|---|---|
-| `api` | Controllers, request/response DTOs, validation, error mapping | `application` |
-| `application` | `QuoteService`, `RedemptionService`, `PublishService`, `ReplayService`; transactions live here | `pricing.core`, `registry`, `limits`, `persistence` |
-| `pricing.model` | `Rule`, `Benefit`, `Condition`, `Scope`, `Cart`, `UnitPool`, `Application` (immutable records, plain data, D6) | nothing |
-| `pricing.compile` | `RuleParser`, `RuleValidator`, `RuleCompiler`, `CompiledRuleSet` | `pricing.model` |
-| `pricing.solve` | `CandidateGenerator` (+ `OfferEnumerator`), `ComponentSplitter`, `GreedySolver`, `BranchAndBoundSolver` (+ `GroupChoices`), `SolutionOrder` (the D2 tie-break), `ItemSearch` (runs candidates → split → solve), `OrderStage` | `pricing.model`, `pricing.money` |
-| `pricing.money` | `LargestRemainderAllocator`, rounding helpers | nothing |
-| `pricing.trace` | `TraceBuilder`, `RejectionReason`, `CanonicalJson`, `ResultHasher` | `pricing.model` |
-| `pricing.core` | `PricingEngine` running the pipeline, `InvariantGuard` | all `pricing.*` |
-| `registry` | `RuleRegistry` (active snapshot + LRU of 32 old versions), `VersionWatcher` | `pricing.compile`, `persistence` |
-| `limits` | `LimitClaimRepository` (the upsert), `VisitCounter` | `persistence` |
-| `harness/` | Separate Java module + k6: generator, load scripts, invariant checker, mock menu, golden JSON | HTTP API and DB only |
+| `api` | `QuoteController`, `RuleSetController`, `RedemptionController`; DTOs; `CartValidator`; `ApiExceptionHandler` (stable error codes, D39) | `application` |
+| `application` | `QuoteService`, `ReplayService`, `PublishService`, `RedemptionService` (transactions live here); `QuotePricer` (prices on a basis and stores it, shared by all three); `PricingMetrics`; `ReservationExpiryJob` | `pricing.*`, `registry`, `limits`, `persistence` |
+| `pricing.model` | `Rule`, the five `Benefit` records, `NthVisitInMonth` (`Condition`), `Limit`, `Scope`, `Cart`, `CustomerContext`, `UnitPool`, `Application` (immutable records, plain data, D6) | nothing |
+| `pricing.compile` | `RuleParser` + `JsonFields` (structure), `RuleValidator` (values), `RuleCompiler`, `CompiledRuleSet` (TreeMap indexes by SKU and category) | `pricing.model` |
+| `pricing.solve` | `CandidateGenerator` (+ `OfferEnumerator`), `ComponentSplitter`, `GreedySolver`, `BranchAndBoundSolver` (+ `DominatedRules`, D56), `SolutionOrder` (the D2/D27 tie-break), `ItemSearch` (candidates → split → solve), `OrderStage` | `pricing.model`, `pricing.money` |
+| `pricing.money` | `LargestRemainderAllocator`, `Rounding` | nothing |
+| `pricing.trace` | `TraceBuilder`, `RejectionReason`, `Trace` records, `CanonicalJson`, `ResultHasher` | `pricing.model` |
+| `pricing.core` | `PricingEngine` (the pipeline), `UnitAssigner` (stable unit ids, D3 spread), `InvariantGuard` | all `pricing.*` |
+| `registry` | `RuleRegistry` (compiled versions, LRU of 32, single-flight compile, D43), `VersionWatcher` (pre-compiles on NOTIFY + 2 s poll), `RuleRegistryHealthIndicator` (readiness) | `pricing.compile`, `persistence` |
+| `limits` | `LimitClaimRepository` (the claim upsert and confirm), `VisitCounter` | JDBC |
+| `persistence` | `RuleSetRepository`, `QuoteRepository`, `RedemptionRepository`, `CustomerContextRepository` (the single quote-inputs read) | JDBC, `pricing.*` records |
+| `harness/` | Separate from the app: `checker/` (Java invariant checker), `k6/` (seeded data generator, load, redemptions, mid-load publish), `golden/` (40 carts) | HTTP API and DB only |
 
 The brute-force oracle lives only in `app/src/test`. The golden JSON lives in
 `harness/golden/` and is run in-process by a parameterised JUnit test (D15).
@@ -643,9 +644,16 @@ answer with a 5,000,000-node reference, on the same carts (D58).
 
 ## Next week
 
-1. **Rule simulation (Level 3):** `POST /simulations` re-prices last week's
+In priority order (the README has the same list):
+
+1. **Lagrangian relaxation of the exclusivity constraints,** for a group-level
+   bound tight enough to prune most group combinations: the measured cause of
+   truncation (D56, D58).
+2. **Nth-visit slot claims** `(customer, month, n)` at redemption (D52).
+3. **Configurable limit windows** via `make_interval(days => :days)` (D35).
+4. **Rule simulation (Level 3):** `POST /simulations` re-prices last week's
    stored carts under a draft version. The pure core makes this a batch loop
    with no new pricing code.
-2. Candidate cache per (version, SKU set) to cut search set-up on repeated menus.
-3. Net-subtotal thresholds as a rule option, handled in the search leaves.
-4. Outbox table for redemption events if downstream systems need them.
+5. Candidate cache per (version, SKU set); net-subtotal thresholds as a rule
+   option.
+6. Outbox table for redemption events if downstream systems need them.

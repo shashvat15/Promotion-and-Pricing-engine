@@ -10,6 +10,8 @@ import com.aptos.promo.pricing.model.PercentOff;
 import com.aptos.promo.pricing.model.Rule;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
@@ -43,7 +45,7 @@ class RuleCompilerTest {
         CompiledRuleSet set = RuleCompiler.compile(12, ALL_TYPES);
 
         assertThat(set.versionId()).isEqualTo(12);
-        assertThat(set.size()).isEqualTo(5);
+        assertThat(List.of("R-SHIRT-40", "R-CAP-100", "R-B2G1", "R-COMBO", "R-ORDER-10")).allSatisfy(id -> assertThat(set.rule(id)).isPresent());
 
         Rule shirt = set.rule("R-SHIRT-40").orElseThrow();
         assertThat(shirt.benefit()).isEqualTo(new PercentOff(4000));
@@ -144,6 +146,8 @@ class RuleCompilerTest {
 
     @Test
     void anEmptyRuleSetIsValid() {
-        assertThat(RuleCompiler.compile(0, "{\"rules\": []}").size()).isZero();
+        CompiledRuleSet empty = RuleCompiler.compile(0, "{\"rules\": []}");
+        assertThat(empty.orderRules()).isEmpty();
+        assertThat(empty.rule("anything")).isEmpty();
     }
 }

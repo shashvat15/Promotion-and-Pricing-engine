@@ -74,8 +74,4 @@ public final class CompiledRuleSet {
     public long versionId() {
         return versionId;
     }
-
-    public int size() {
-        return byId.size();
-    }
 }
