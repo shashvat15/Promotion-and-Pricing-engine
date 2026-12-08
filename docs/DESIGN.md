@@ -121,16 +121,31 @@ insert (the quote).
 ### Redeem: `POST /redemptions`, then `POST /redemptions/{id}/confirm`
 
 1. Begin a transaction and insert the redemption as `IN_PROGRESS` with its
-   `Idempotency-Key`. A duplicate key returns the stored response.
-2. Load the quote. If it is older than 15 minutes, re-price under the active
-   version.
-3. Run the claim upsert for each applied rule that has a limit. A lost claim
-   adds the rule to `excluded`, and the cart is re-priced in memory.
-4. If steps 2 or 3 re-priced, insert a new quote row and point the redemption
-   at it (D4). Store final lines, trace and response as `PENDING_PAYMENT`, then
-   commit.
-5. Confirm runs one transaction: claims become `CONFIRMED`, `customer_visit`
-   is incremented, and the redemption becomes `CONFIRMED`.
+   `Idempotency-Key` (`ON CONFLICT DO NOTHING`).
+   - A duplicate key, even a concurrent one, blocks on the unique index, then
+     returns the stored response: the same 201 and the same body.
+   - The same key for another quote is a 409 (D48).
+2. Load the quote. If it is under 15 minutes old on the database clock, price it
+   on its stored basis. Otherwise re-price on a fresh basis: database `now()`,
+   the version in force, fresh context (D46).
+3. Claim, in savepoint rounds (D44). Each round runs the claim upsert once for
+   every distinct limit key the current price applies (D47).
+   - If any claim is lost, the round rolls back to the savepoint, those rules
+     are excluded, the cart is re-priced, and a new round starts.
+   - Only the final round's claims are kept.
+4. If the price differs from the requested quote, insert it as a new quote row
+   and point the redemption at it (D4). Store final lines, trace, claimed limit
+   keys and response as `PENDING_PAYMENT`, with
+   `reserved_until = now() + 10 min`. Then commit.
+5. Confirm runs one transaction with the redemption row locked (D49).
+   - Already confirmed: return CONFIRMED again.
+   - Expired, or any claim no longer held unexpired: 409
+     `RESERVATION_EXPIRED`, and nothing changes.
+   - Otherwise: claims become `CONFIRMED`, `customer_visit` is incremented for
+     the IST month of `now()`, and the redemption becomes `CONFIRMED`.
+
+Every time inside a redemption is Postgres `now()`, which is the transaction
+start time, so the whole redemption shares one instant (D50).
 
 ### Publish: `POST /rule-sets/{version}/publish`
 
@@ -164,7 +179,7 @@ is covered by a conditional upsert with an expiry column.
 | `rule_set_version` | `version_id` PK, `content jsonb`, `content_sha256`, `status` (DRAFT, PUBLISHED), `created_by`, `created_at` | Immutable rule sets; a published row is never updated or deleted |
 | `active_rule_set` | single row `id = 1`, `version_id`, `previous_version_id`, `effective_at`, `updated_at` | The one pointer that publishing moves; version in force = `effective_at <= now() ? version_id : previous_version_id` (D43) |
 | `quote` | `quote_id uuid` PK, `version_id`, `engine_version`, `customer_id`, `branch_id`, `quoted_at`, `cart jsonb`, `customer_context jsonb`, `total_minor`, `discount_minor`, `lines jsonb`, `trace jsonb`, `result_sha256` | Everything needed to replay and audit a price |
-| `redemption` | `redemption_id` PK, `idempotency_key` UNIQUE, `quote_id`, `status` (IN_PROGRESS, PENDING_PAYMENT, CONFIRMED, EXPIRED), `reserved_until`, `final_total_minor`, `lines jsonb`, `trace jsonb`, `response jsonb` | The state-changing side; stores the response for idempotent replays |
+| `redemption` | `redemption_id` PK, `idempotency_key` UNIQUE, `quote_id` (the quote it was priced with), `requested_quote_id`, `status` (IN_PROGRESS, PENDING_PAYMENT, CONFIRMED, EXPIRED), `reserved_until`, `final_total_minor`, `lines jsonb`, `trace jsonb`, `claimed_limit_keys jsonb`, `response jsonb`, `created_at` | The state-changing side; stores the response for idempotent replays (V2 columns: D45) |
 | `customer_offer_limit` | PK (`customer_id`, `limit_key`), `state` (RESERVED, CONFIRMED), `holder_redemption_id`, `reserved_until`, `last_redeemed_at` | Linearisable once-per-30-days claims (D7) |
 | `customer_visit` | PK (`customer_id`, `month`), `confirmed_orders` | Input to Nth-visit rules |
 
@@ -578,7 +593,7 @@ as greedy, and is flagged `searchTruncated` in the trace.
 | Property-based | The optimiser, spread and order stage hold for thousands of random carts | jqwik | B&B returns the identical winner as brute force (same total, priority score, applications and units per rule) on carts up to 8 units; B&B never worse than greedy; line discounts sum to the total; final total non-decreasing in item-level net (D9); same cart gives the same bytes twice |
 | Golden | Expected business answers | JUnit parameterised over JSON files in `harness/golden/` | The 40-cart pack with 9 greedy traps. Hand-computed totals, applied/rejected lists and line amounts, each also confirmed by brute force; for traps, greedy's worse total is asserted too (D34) |
 | Architecture | The pure core stays pure | ArchUnit | `pricing.*` imports no Spring, JDBC, `java.time.Clock`, I/O, randomness, `now()` calls or hash-ordered collections (D32) |
-| Integration | Real Postgres behaviour, not mocks | Testcontainers (Postgres 16), Spring Boot test | 200 parallel claims on one customer give 1 winner and 1 CONFIRMED claim (D17); expired reservation can be claimed again; duplicate idempotency key returns the stored response; crash mid-transaction leaves nothing; mid-load publish never mixes versions; every quote with `quoted_at >= effective_at` uses the new version and none before it; a version replaced within 2 s is never served; 50 concurrent quotes on a stale replica compile once; invalid rule set is 422 and changes nothing |
+| Integration | Real Postgres behaviour, not mocks | Testcontainers (Postgres 16), Spring Boot test | 200 parallel redemptions of one once-per-30-days offer by one customer: exactly 1 has it applied, and after confirming all 200 exactly 1 CONFIRMED claim, held by the winner (D17); a loser's re-priced order is its own quote and replays; expired reservation can be claimed again and the late confirm is 409; duplicate idempotency key (20 concurrent) returns one identical response; key reused for another quote is 409; confirm twice counts the visit once; expired quote re-priced under the version in force; crash after the claim leaves no redemption and no claim, and the retry wins; mid-load publish never mixes versions; every quote with `quoted_at >= effective_at` uses the new version and none before it; a version replaced within 2 s is never served; 50 concurrent quotes on a stale replica compile once; invalid rule set is 422 and changes nothing |
 | System (harness) | The whole deployment under load and chaos | Docker Compose with 2 replicas, k6, invariant checker | Mid-load publish with no mixed-version quote; 200 old quotes replay to equal hashes; p95 under 50 ms; kill one replica during redemptions with no double claim |
 
 ### Invariants checked on every harness run

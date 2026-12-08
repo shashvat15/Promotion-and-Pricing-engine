@@ -14,6 +14,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import java.util.List;
@@ -42,7 +43,8 @@ public class ApiExceptionHandler {
         return status(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST", "request is invalid", e.errors());
     }
 
-    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
+    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class,
+            MissingRequestHeaderException.class})
     ResponseEntity<ApiError> malformed(Exception e) {
         return status(HttpStatus.BAD_REQUEST, "MALFORMED_REQUEST", "request body or path is not valid JSON of the expected shape", List.of());
     }
