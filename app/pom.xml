@@ -94,12 +94,25 @@
                 <artifactId>spring-boot-maven-plugin</artifactId>
             </plugin>
             <plugin>
+                <!-- Exposes each dependency's jar path as a property, e.g. ${org.mockito:mockito-core:jar}. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>properties</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
                 <!-- Tests run in UTC like the containers do. The host default (e.g. Asia/Calcutta on
-                     Windows) is sent to Postgres by the driver and rejected by Postgres 16. -->
+                     Windows) is sent to Postgres by the driver and rejected by Postgres 16.
+                     Mockito is loaded as an agent, as newer JDKs will stop it attaching itself. -->
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <argLine>-Duser.timezone=UTC</argLine>
+                    <argLine>-Duser.timezone=UTC -javaagent:${org.mockito:mockito-core:jar}</argLine>
                 </configuration>
             </plugin>
         </plugins>
