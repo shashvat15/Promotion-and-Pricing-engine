@@ -1,0 +1,62 @@
+name: promo
+
+# Both replicas run the same image with the same settings.
+x-app: &app
+  build: ./app
+  image: promo-app:local
+  environment:
+    DB_URL: jdbc:postgresql://postgres:5432/promo
+    DB_USER: promo
+    DB_PASSWORD: promo
+  depends_on:
+    postgres:
+      condition: service_healthy
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health/readiness"]
+    interval: 5s
+    timeout: 3s
+    retries: 30
+    start_period: 20s
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: promo
+      POSTGRES_USER: promo
+      POSTGRES_PASSWORD: promo
+    ports:
+      - "5432:5432"   # exposed so the harness invariant checker can query it
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U promo -d promo"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  app1:
+    <<: *app
+
+  app2:
+    <<: *app
+
+  nginx:
+    image: nginx:1.27
+    ports:
+      - "80:80"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      app1:
+        condition: service_healthy
+      app2:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v2.53.2
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - app1
+      - app2

@@ -1,0 +1,31 @@
+spring:
+  application:
+    name: promo-pricing
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/promo}
+    username: ${DB_USER:promo}
+    password: ${DB_PASSWORD:promo}
+    hikari:
+      maximum-pool-size: 20
+  flyway:
+    locations: classpath:db/migration
+
+server:
+  port: 8080
+  # Finish in-flight requests on SIGTERM instead of cutting them off.
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        # Readiness includes the database: if Postgres is down this replica reports
+        # not-ready instead of serving quotes it cannot store.
+        readiness:
+          include: readinessState, db

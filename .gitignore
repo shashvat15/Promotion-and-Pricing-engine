@@ -1,0 +1,11 @@
+# Build output
+target/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Problem statements must not be shared outside the hiring process
+Aptos -  Coding Guidelines.pdf
+Aptos Interns Hiring 2027 Coding Questions.pdf
