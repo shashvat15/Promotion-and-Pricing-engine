@@ -41,6 +41,27 @@ class ArchitectureTest {
                 .check(MAIN);
     }
 
+    /**
+     * Clock skew between replicas cannot matter if no replica reads its own clock: every time that
+     * decides anything (quote time and expiry, version in force, reservations, limit windows, the
+     * Nth-visit month) is Postgres now(). This makes that a build rule for the whole app, not just
+     * the pricing core. The harness's DistributedRun then proves it with replica clocks 5 hours apart.
+     */
+    @Test
+    void noProductionCodeReadsTheServersWallClock() {
+        noClasses().that().resideInAPackage("com.aptos.promo..")
+                .should().dependOnClassesThat().haveFullyQualifiedName("java.time.Clock")
+                .orShould().callMethodWhere(com.tngtech.archunit.core.domain.JavaCall.Predicates.target(
+                        com.tngtech.archunit.base.DescribedPredicate.describe("a wall-clock read",
+                                t -> (t.getName().equals("now") && t.getOwner().getPackageName().equals("java.time"))
+                                        || (t.getName().equals("currentTimeMillis")
+                                            && t.getOwner().getName().equals("java.lang.System")))))
+                .orShould().callConstructorWhere(com.tngtech.archunit.core.domain.JavaCall.Predicates.target(
+                        com.tngtech.archunit.base.DescribedPredicate.describe("new java.util.Date()",
+                                t -> t.getOwner().getName().equals("java.util.Date") && t.getRawParameterTypes().isEmpty())))
+                .check(MAIN);
+    }
+
     @Test
     void pricingCoreUsesNoHashOrderedCollections() {
         noClasses().that().resideInAPackage("com.aptos.promo.pricing..")

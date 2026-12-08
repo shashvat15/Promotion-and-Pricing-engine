@@ -6,7 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Prints PASS/FAIL for each invariant in docs/DESIGN.md "Invariants checked on every harness run",
+ * Prints PASS/FAIL for each invariant in docs/DETAILED_DESIGN.md "Invariants checked on every harness run",
  * plus claim consistency. Exits 1 if any fails, so a script can gate on it.
  *
  * <pre>../../app/mvnw -q compile exec:java   (env: DB_URL, DB_USER, DB_PASSWORD, BASE_URL, REPLAYS, REPEATS)</pre>

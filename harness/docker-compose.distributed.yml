@@ -1,0 +1,47 @@
+# Overlay for the distributed run (harness/README.md). Use with the main file:
+#   docker compose -f docker-compose.yml -f harness/docker-compose.distributed.yml up --build -d
+#
+# It makes the two replicas behave like separate machines in the ways that can break correctness:
+# - Clock skew: app1's wall clock runs 2 h behind, app2's 3 h ahead (libfaketime), 5 h apart.
+#   Monotonic clocks are left alone, so JVM timers and connection pools behave normally.
+#   FAKETIME_FORCE_MONOTONIC_FIX=0 is required: without it every JVM thread doing a timed wait
+#   spins, and an idle replica burns ~800% CPU (measured; libfaketime 0.9.10 on Ubuntu).
+# - Network distance: app2 reaches Postgres through Toxiproxy, which DistributedRun gives
+#   latency and jitter, so app2's transactions take longer and interleave differently from app1's.
+x-skewable: &skewable
+  build:
+    context: ./app
+    target: skewable
+  image: promo-app:skewable
+
+services:
+  app1:
+    <<: *skewable
+    environment:
+      LD_PRELOAD: /usr/local/lib/libfaketime.so.1
+      FAKETIME: "-2h"
+      FAKETIME_DONT_FAKE_MONOTONIC: "1"
+      FAKETIME_FORCE_MONOTONIC_FIX: "0"
+
+  app2:
+    <<: *skewable
+    environment:
+      DB_URL: jdbc:postgresql://toxiproxy:15432/promo
+      LD_PRELOAD: /usr/local/lib/libfaketime.so.1
+      FAKETIME: "+3h"
+      FAKETIME_DONT_FAKE_MONOTONIC: "1"
+      FAKETIME_FORCE_MONOTONIC_FIX: "0"
+    depends_on:
+      toxiproxy:
+        condition: service_started
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.9.0
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    ports:
+      - "8474:8474"   # API, used by DistributedRun to add latency
+    volumes:
+      - ./harness/distributed/toxiproxy.json:/config/toxiproxy.json:ro   # paths resolve from the repo root
+    depends_on:
+      postgres:
+        condition: service_healthy

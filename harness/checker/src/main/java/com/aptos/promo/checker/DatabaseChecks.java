@@ -71,6 +71,15 @@ final class DatabaseChecks {
                                     WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v.content->'rules') r
                                                        WHERE r->>'id' = t->>'rule')))
                           FROM quote q JOIN rule_set_version v ON v.version_id = q.version_id"""),
+                // Atomic publish across replicas: each version is in force for one unbroken stretch of database
+                // time, so the quotes of two versions can never interleave. A replica that decided the version
+                // from its own (skewed) clock would keep quoting the old version after the switch.
+                count("4b. Versions never interleave in time across replicas (atomic publish)", """
+                        WITH span AS (SELECT version_id, min(quoted_at) AS lo, max(quoted_at) AS hi
+                                        FROM quote GROUP BY version_id)
+                        SELECT (SELECT count(*) FROM span),
+                               (SELECT count(*) FROM span a JOIN span b
+                                    ON a.version_id < b.version_id AND a.lo < b.hi AND b.lo < a.hi)"""),
                 count("Claims: every CONFIRMED redemption still holds its claims", """
                         SELECT count(*), count(*) FILTER (WHERE EXISTS (
                                    SELECT 1 FROM jsonb_array_elements_text(r.claimed_limit_keys) k
