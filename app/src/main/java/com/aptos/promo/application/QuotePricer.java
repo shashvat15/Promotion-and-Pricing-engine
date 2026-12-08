@@ -12,6 +12,7 @@ import com.aptos.promo.pricing.core.PricingResult;
 import com.aptos.promo.pricing.model.Cart;
 import com.aptos.promo.pricing.model.CustomerContext;
 import com.aptos.promo.registry.RuleRegistry;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -28,10 +29,11 @@ import java.util.UUID;
 public class QuotePricer {
 
     /**
-     * Everything a price depends on apart from the cart's exclusions: version, cart, customer, time.
-     * {@code excluded} holds rules already excluded on this basis (e.g. a re-priced quote's lost claims).
+     * Everything a price depends on apart from the cart's exclusions: version, cart, customer, time,
+     * and the search node budget (a truncated answer depends on it, D57). {@code excluded} holds rules
+     * already excluded on this basis (e.g. a re-priced quote's lost claims).
      */
-    public record Basis(CompiledRuleSet rules, Cart cart, CustomerContext customer, Instant at,
+    public record Basis(CompiledRuleSet rules, Cart cart, CustomerContext customer, Instant at, long nodeBudget,
                         SortedSet<String> excluded) {
 
         public Basis {
@@ -42,34 +44,36 @@ public class QuotePricer {
     private final CustomerContextRepository inputs;
     private final RuleRegistry registry;
     private final QuoteRepository quotes;
-    private final PricingEngine engine;
     private final PricingMetrics metrics;
+    private final long configuredNodeBudget;
 
     public QuotePricer(CustomerContextRepository inputs, RuleRegistry registry, QuoteRepository quotes,
-                       PricingEngine engine, PricingMetrics metrics) {
+                       PricingMetrics metrics, @Value("${pricing.node-budget}") long configuredNodeBudget) {
         this.inputs = inputs;
         this.registry = registry;
         this.quotes = quotes;
-        this.engine = engine;
         this.metrics = metrics;
+        this.configuredNodeBudget = configuredNodeBudget;
     }
 
-    /** A new basis: database now(), the version in force at that now() (D43), fresh customer context. */
+    /** A new basis: database now(), the version in force at that now() (D43), fresh context, today's budget. */
     public Basis fresh(Cart cart) {
         QuoteInputs in = inputs.read(cart.customerId());
-        return new Basis(version(in.ruleSetVersion()), cart, in.customer(), in.now(), new TreeSet<>());
+        return new Basis(version(in.ruleSetVersion()), cart, in.customer(), in.now(), configuredNodeBudget, new TreeSet<>());
     }
 
-    /** A stored quote's basis: its own version, context, time and exclusions. */
+    /** A stored quote's basis: its own version, context, time, node budget and exclusions, never today's. */
     public Basis of(StoredQuote q) {
-        return new Basis(version(q.versionId()), q.cart(), q.context().toContext(), q.quotedAt(), q.context().excluded());
+        return new Basis(version(q.versionId()), q.cart(), q.context().toContext(), q.quotedAt(), q.nodeBudget(),
+                q.context().excluded());
     }
 
     /** @param moreExcluded rules to leave out on top of the basis's own exclusions */
     public PricingOutcome price(Basis b, SortedSet<String> moreExcluded) {
         SortedSet<String> excluded = new TreeSet<>(b.excluded());
         excluded.addAll(moreExcluded);
-        PricingOutcome outcome = engine.price(b.rules(), b.cart(), b.customer(), b.at(), excluded);
+        // The engine is a stateless function of its budget: one per call costs nothing and keeps the budget explicit.
+        PricingOutcome outcome = new PricingEngine(b.nodeBudget()).price(b.rules(), b.cart(), b.customer(), b.at(), excluded);
         metrics.record(outcome);
         return outcome;
     }
@@ -80,9 +84,9 @@ public class QuotePricer {
         excluded.addAll(moreExcluded);
         PricingResult r = outcome.result();
         UUID quoteId = UUID.randomUUID();
-        quotes.insert(new StoredQuote(quoteId, b.rules().versionId(), r.engineVersion(), b.at(), b.cart(),
-                StoredContext.of(b.customer(), excluded), r.totalMinor(), r.discountMinor(), r.lines(), r.trace(),
-                outcome.resultSha256()));
+        quotes.insert(new StoredQuote(quoteId, b.rules().versionId(), r.engineVersion(), b.nodeBudget(), b.at(),
+                b.cart(), StoredContext.of(b.customer(), excluded), r.totalMinor(), r.discountMinor(), r.lines(),
+                r.trace(), outcome.resultSha256()));
         return quoteId;
     }
 

@@ -8,6 +8,8 @@ x-app: &app
     DB_URL: jdbc:postgresql://postgres:5432/promo
     DB_USER: promo
     DB_PASSWORD: promo
+    # Search node budget for new quotes; each quote stores the budget it was priced with (D57).
+    PRICING_NODE_BUDGET: ${PRICING_NODE_BUDGET:-250000}
   depends_on:
     postgres:
       condition: service_healthy

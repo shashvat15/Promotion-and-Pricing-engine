@@ -59,6 +59,7 @@ class ItemSearchTest {
 
         // X saves 1000 (cap) using both B shirts; Y saves 1200 on each A shirt. 1000 + 2400 = 3400.
         assertThat(r.solution().savingMinor()).isEqualTo(3400);
+        assertThat(r.solution().truncated()).isFalse();
     }
 
     @Test
@@ -71,6 +72,7 @@ class ItemSearchTest {
 
         assertThat(r.solution().applications()).extracting(a -> a.rule().id()).containsOnly("Q");
         assertThat(r.solution().savingMinor()).isEqualTo(600);
+        assertThat(r.solution().truncated()).isFalse();
     }
 
     @Test

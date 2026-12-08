@@ -19,10 +19,10 @@ public class PricingMetrics {
     private final Counter candidateCapHits;
 
     public PricingMetrics(MeterRegistry meters) {
-        // Explicit buckets (powers of ten up to the 50,000 budget) read more clearly than generated ones.
+        // Explicit buckets read more clearly than generated ones; they bracket every budget measured in D58.
         this.nodes = DistributionSummary.builder("pricing.search.nodes")
                 .description("Branch-and-bound nodes per pricing run")
-                .serviceLevelObjectives(1, 10, 100, 1_000, 10_000, 49_999, 50_000)
+                .serviceLevelObjectives(1, 10, 100, 1_000, 10_000, 50_000, 100_000, 250_000, 1_000_000)
                 .register(meters);
         this.components = DistributionSummary.builder("pricing.search.components")
                 .description("Independent components per cart")

@@ -1,10 +1,7 @@
 package com.aptos.promo;
 
-import com.aptos.promo.pricing.core.PricingEngine;
-import com.aptos.promo.pricing.solve.BranchAndBoundSolver;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.context.annotation.Bean;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
@@ -17,10 +14,5 @@ public class PromoApplication {
 
     public static void main(String[] args) {
         SpringApplication.run(PromoApplication.class, args);
-    }
-
-    @Bean
-    PricingEngine pricingEngine() {
-        return new PricingEngine(BranchAndBoundSolver.DEFAULT_NODE_BUDGET);
     }
 }

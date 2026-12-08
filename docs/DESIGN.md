@@ -92,7 +92,7 @@ insert (the quote).
    |  Pricing core (pure function)              Limit service                       |
    |  select, compress, split, solve,           one conditional upsert per claim    |
    |  order stage, spread, trace, hash          10-min reservation, confirm on pay  |
-   |  branch-and-bound, 50,000-node budget      all expiry checks use DB clock      |
+   |  branch-and-bound, 250,000-node budget     all expiry checks use DB clock      |
    |  no database, clock or randomness                                              |
    +--------------------------------------------------------------------------------+
                  | versions, quotes, claims                      | metrics
@@ -443,7 +443,7 @@ record and a `case`, and the compiler flags any missing case (D6).
       then max priority, then min rule ID. This is exact for the total and for
       the whole tie-break, because per-unit rules do not interact once groups
       are fixed (D27).
-   5. Prune with the bound below. Stop at 50,000 nodes and return the
+   5. Prune with the bound below. Stop at 250,000 nodes (D58) and return the
       best-so-far answer with `searchTruncated = true`. The budget is per quote
       and shared by its components, which are solved in cart order (D25).
 6. **Order stage** (D9, D23). Among order-level rules whose `minGrossMinor` is
@@ -544,7 +544,7 @@ warm-up; the load script replaces them with measured numbers.
 | HTTP + JSON parse and validation | 1 | 2 |
 | Snapshot read + rule selection + component split | < 0.5 | 1 |
 | Customer context read (one indexed query) | 1 | 3 |
-| Search (branch-and-bound) | 0.1 to 3 | about 15 at 50,000 nodes |
+| Search (branch-and-bound) | 0.1 to 3 | measured, not estimated: see "Measured" below |
 | Spread, trace, canonical JSON, hash | < 0.5 | 1 |
 | Quote insert (pooled connection) | 1 to 3 | 8 |
 | **Total** | **about 4 to 9** | **about 30** |
@@ -568,6 +568,28 @@ On a pathological cart where one component is very large, the node budget may
 stop the search before the optimum. The answer is then still at least as good
 as greedy, and is flagged `searchTruncated` in the trace.
 
+### Measured (k6, 200 rps, 30-line carts, 500 rules, 60 s warm-up + 5 min)
+
+All on one laptop: Docker VM with 16 CPUs and 7.9 GB, running 2 replicas,
+Postgres, nginx, Prometheus and k6 together. Latency is per `POST /quotes`,
+including its read and insert. The suboptimal column compares each truncated
+answer with a 5,000,000-node reference, on the same carts (D58).
+
+| Node budget | p95 | p99 | max | Truncated | Suboptimal (mean / worst gap, minor units) |
+|---|---|---|---|---|---|
+| 50,000 | 11.3 ms | 24.6 ms | 178 ms | 3.21% | 1.40% (10,042 / 72,369) |
+| **250,000 (chosen)** | **12.8 ms** | **47.6 ms** | 573 ms | **1.17%** | **0.43% (9,203 / 69,058)** |
+| 1,000,000 | 13.2 ms | 82.6 ms | 2,134 ms | 0.42% | 0.13% (7,646 / 45,408) |
+
+- **The chosen budget** is the largest with p99 under 50 ms. The margin is
+  thin: 2.4 ms.
+- **What drives truncation:** the exclusivity-group choice. Heavy components
+  have a median of 7 groups with 2+ rules, so 2,187 group combinations (D56).
+- **The generated rule set is deliberately dense**, so real menus should
+  truncate less.
+- **Next-week fix:** Lagrangian relaxation of the exclusivity constraints, for
+  a tighter group-level bound.
+
 ## Failure modes
 
 | Failure | Effect without handling | Handling |
@@ -580,7 +602,7 @@ as greedy, and is flagged `searchTruncated` in the trace.
 | Customer abandons after reserving | Offer locked forever | 10-minute reservation; an expired reservation can be taken by the next claim |
 | Redeemed quote no longer reproduces (engine change, tampered row) | Customer charged a price they were never shown | Re-price on the stored basis must match `result_sha256`, else 409 `QUOTE_NOT_REPRODUCIBLE` before any claim (D51) |
 | Payment confirmed after reservation expired | Offer confirmed against someone else's claim | Confirm updates only an unexpired reservation it holds; otherwise `409 RESERVATION_EXPIRED` |
-| Pathological cart explodes the search | p95 breach, thread starvation | 50,000-node budget; never worse than greedy; `searchTruncated` traced and counted |
+| Pathological cart explodes the search | p95 breach, thread starvation | 250,000-node budget; never worse than greedy; `searchTruncated` traced and counted |
 | Quote insert fails | Price returned with no audit record | Insert before responding; on failure return 503 with no quote ID |
 | Replay after an engine code change | Old quote no longer reproduces | `engine_version` stored; replay reports a version mismatch explicitly rather than a silent difference |
 | Database unavailable | All writes fail | Quotes and redemptions return 503 `DATABASE_UNAVAILABLE`; readiness probe fails so the load balancer drains the replica; no in-memory fallback that could break limits |

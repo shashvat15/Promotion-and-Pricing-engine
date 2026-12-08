@@ -27,24 +27,24 @@ public class QuoteRepository {
 
     public void insert(StoredQuote q) {
         jdbc.update("""
-                INSERT INTO quote (quote_id, version_id, engine_version, customer_id, branch_id, quoted_at, cart,
+                INSERT INTO quote (quote_id, version_id, engine_version, node_budget, customer_id, branch_id, quoted_at, cart,
                                    customer_context, total_minor, discount_minor, lines, trace, result_sha256)
-                VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?)""",
-                q.quoteId(), q.versionId(), q.engineVersion(), q.cart().customerId(), q.cart().branchId(),
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?)""",
+                q.quoteId(), q.versionId(), q.engineVersion(), q.nodeBudget(), q.cart().customerId(), q.cart().branchId(),
                 Timestamp.from(q.quotedAt()), write(q.cart()), write(q.context()), q.totalMinor(), q.discountMinor(),
                 write(q.lines()), write(q.trace()), q.resultSha256());
     }
 
     public Optional<StoredQuote> find(UUID quoteId) {
         return jdbc.query("""
-                SELECT quote_id, version_id, engine_version, quoted_at, cart::text, customer_context::text,
+                SELECT quote_id, version_id, engine_version, node_budget, quoted_at, cart::text, customer_context::text,
                        total_minor, discount_minor, lines::text, trace::text, result_sha256
                   FROM quote WHERE quote_id = ?""",
-                (rs, n) -> new StoredQuote(rs.getObject(1, UUID.class), rs.getLong(2), rs.getString(3),
-                        rs.getTimestamp(4).toInstant(), read(rs.getString(5), new TypeReference<Cart>() { }),
-                        read(rs.getString(6), new TypeReference<StoredContext>() { }), rs.getLong(7), rs.getLong(8),
-                        read(rs.getString(9), new TypeReference<List<LineResult>>() { }),
-                        read(rs.getString(10), new TypeReference<Trace>() { }), rs.getString(11)),
+                (rs, n) -> new StoredQuote(rs.getObject(1, UUID.class), rs.getLong(2), rs.getString(3), rs.getLong(4),
+                        rs.getTimestamp(5).toInstant(), read(rs.getString(6), new TypeReference<Cart>() { }),
+                        read(rs.getString(7), new TypeReference<StoredContext>() { }), rs.getLong(8), rs.getLong(9),
+                        read(rs.getString(10), new TypeReference<List<LineResult>>() { }),
+                        read(rs.getString(11), new TypeReference<Trace>() { }), rs.getString(12)),
                 quoteId).stream().findFirst();
     }
 

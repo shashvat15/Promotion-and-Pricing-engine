@@ -16,6 +16,10 @@ spring:
       fail-on-unknown-properties: true
       fail-on-null-for-primitives: true
 
+pricing:
+  # Branch-and-bound node budget for new prices (D25, D57, D58). Stored on every quote; replay uses the stored value.
+  node-budget: ${PRICING_NODE_BUDGET:250000}
+
 server:
   port: 8080
   # Finish in-flight requests on SIGTERM instead of cutting them off.

@@ -74,6 +74,7 @@ class GoldenPackTest {
 
         PricingResult r = ENGINE.price(g.rules, g.cart, g.context, g.quoteTime, g.excluded).result();
 
+        assertThat(r.trace().searchTruncated()).as("the search must complete: a golden answer is proven optimal").isFalse();
         assertThat(r.totalMinor()).as("total").isEqualTo(expected.get("totalMinor").asLong());
         assertThat(r.discountMinor()).as("discount").isEqualTo(r.grossMinor() - expected.get("totalMinor").asLong());
         assertApplied(r, expected.get("applied"));

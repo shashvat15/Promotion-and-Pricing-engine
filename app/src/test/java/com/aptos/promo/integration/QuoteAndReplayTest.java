@@ -36,10 +36,11 @@ class QuoteAndReplayTest extends IntegrationTest {
         JsonNode q = json(post("/quotes", CART));
         UUID id = UUID.fromString(q.get("quoteId").asText());
 
-        var row = jdbc.queryForMap("SELECT version_id, engine_version, total_minor, result_sha256 FROM quote WHERE quote_id = ?", id);
+        var row = jdbc.queryForMap("SELECT version_id, engine_version, node_budget, total_minor, result_sha256 FROM quote WHERE quote_id = ?", id);
 
         assertThat(((Number) row.get("version_id")).longValue()).isEqualTo(q.get("version").asLong());
         assertThat(((Number) row.get("total_minor")).longValue()).isEqualTo(q.get("totalMinor").asLong());
+        assertThat(((Number) row.get("node_budget")).longValue()).as("the budget is part of the stored basis").isEqualTo(250_000);
         assertThat((String) row.get("result_sha256")).matches("[0-9a-f]{64}");
     }
 
