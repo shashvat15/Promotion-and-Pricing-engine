@@ -1,0 +1,509 @@
+# P3 Promotion & Pricing Engine — Design
+
+Kishore Shashvat · living version of the design doc. The original PDF is kept in
+the repo root. Every change since then is logged in [DECISIONS.md](DECISIONS.md),
+and entries are referenced here as (Dn).
+
+## Summary and the hard core
+
+The engine prices any cart at the lowest valid total, explains every rule it
+applied or rejected, reproduces any past quote exactly, and targets p95 under
+50 ms for a 30-line cart against 500 rules at 200 requests per second.
+
+The design is built around one principle: **a pure, in-memory pricing core
+wrapped by a thin stateful shell**. The core is a function
+`price(ruleSnapshot, cart, customerContext, quoteTime, excluded)` with no
+database, clock or randomness. Everything hard is either inside that function
+(search, money) or in three narrow pieces of state (versions, limit claims,
+quotes).
+
+| Hard core | Why the naive approach fails | Design answer | Proven by |
+|---|---|---|---|
+| Best-price stacking | Greedy takes the biggest single saving and uses up units a better combination needed (2 shirts + cap: greedy 4000, optimum 3400) | Split the cart into independent components, then exact branch-and-bound seeded with the greedy answer, under a fixed node budget | 40-cart golden pack, brute-force oracle property test, never-worse-than-greedy property |
+| Determinism and replay | Hash-map iteration order, time-based cut-offs and edited rules give different answers for the same cart | Pure core, canonical ordering everywhere, immutable rule versions; each quote stores version + cart + customer context + result hash | 1,000-run identical-trace test, replay of 200 quotes across a mid-load publish |
+| Customer limits under concurrency | Check-then-write lets two branches redeem the same once-per-30-days offer in the same second | One conditional upsert on a single Postgres row per (customer, limit key), using the database clock, with a 10-minute reservation | 200 concurrent redemptions over 2 replicas: exactly 1 succeeds |
+| Money exactness | Floats and naive proportional splits lose or invent paise | Integer minor units end to end; largest-remainder spread with ties to the last line | Property test: line discounts sum exactly to the total discount on every quote |
+
+## Assumptions and scope decisions
+
+- **Money.** All amounts are `long` minor units (paise), one currency per cart.
+  Percentages are basis points. A per-unit percentage discount rounds half-up
+  to one minor unit.
+- **Prices.** The cart carries each line's SKU, category and unit price from
+  the menu service (mocked in the harness). The quote stores them, so a replay
+  never depends on today's menu. A SKU may appear on only one line; a duplicate
+  is rejected with 422 (D14).
+- **Stacking.** Item-level promotions are non-stackable: each unit is used by
+  at most one. Order-level promotions stack on top of item-level ones, at most
+  one per exclusivity group, and use no units. A `null` group counts as a
+  group of its own (D9).
+- **Spend threshold.** The threshold is tested on the gross subtotal (before
+  item discounts). The order-level discount is computed on the item-level net
+  subtotal. Alternative: test on net, which moves the check into the search
+  leaves and slows it down.
+- **Buy X get Y.** The free units are the cheapest `get.count` units among the
+  get-eligible units in the application. With the same buy and get scope this
+  is the classic 3-for-2 (D11).
+- **Nth visit in a month.** The order being priced is the customer's Nth
+  confirmed order in the calendar month, Asia/Kolkata time. Visits are counted
+  when a redemption is confirmed.
+- **Once per 30 days.** A rolling 720-hour window from the last confirmed
+  redemption, keyed by the rule's stable `limitKey`. A new version that edits
+  the offer keeps the key, so limits survive republishing.
+- **Quote lifetime.** A quote is valid for 15 minutes. Redeeming a valid quote
+  reuses its version. An expired quote is re-priced under the active version.
+- **Tie-break** (D2). In order: lower total; higher sum of priorities, each
+  applied rule counted once; at the smallest rule ID where the two solutions
+  apply a rule a different number of times, prefer more applications; at the
+  smallest (rule ID, SKU) key where units consumed differ, prefer the larger
+  count. Each step settles at a key that belongs to exactly one component, so
+  solving components separately gives the same answer as solving the whole cart.
+- **Out of scope.** Authentication, tax, multi-currency carts, a real payment
+  provider.
+
+## High-level design
+
+Two stateless replicas share one Postgres. The pricing core never touches the
+database, so a quote costs exactly one indexed read (customer context) and one
+insert (the quote).
+
+```
+   App and till            Marketing console          Test harness
+   /quotes, /redemptions   publishes rule sets        golden pack, k6, checker
+            \                     |                      /
+             +------------- nginx load balancer --------+
+                                  |
+   +--------- Pricing service: 2 stateless replicas (Java 21, Spring Boot) ---------+
+   |  API layer                                 Rule registry                       |
+   |  quote, redemption, publish, replay        active compiled snapshot            |
+   |  Idempotency-Key on redemptions            (AtomicReference), LRU of 32 old    |
+   |  loads customer context, stores quote      versions; LISTEN/NOTIFY + 2 s poll  |
+   |                                                                                |
+   |  Pricing core (pure function)              Limit service                       |
+   |  select, compress, split, solve,           one conditional upsert per claim    |
+   |  order stage, spread, trace, hash          10-min reservation, confirm on pay  |
+   |  branch-and-bound, 50,000-node budget      all expiry checks use DB clock      |
+   |  no database, clock or randomness                                              |
+   +--------------------------------------------------------------------------------+
+                 | versions, quotes, claims                      | metrics
+   PostgreSQL 16: single source of truth                  Prometheus
+   rule_set_version (append-only), active_rule_set        p95 latency per endpoint
+   quote, redemption, customer_offer_limit,               solver nodes, truncations
+   customer_visit
+```
+
+### Quote: `POST /quotes`
+
+1. The API validates the cart: positive counts, one currency, at most 100
+   lines, no duplicate SKU.
+2. `RuleRegistry.current()` is read once. That snapshot prices the whole request.
+3. Customer context (confirmed orders this month, limit states) is read with
+   one indexed query.
+4. `PricingEngine.price(...)` returns the total, lines, trace and result hash.
+   `quoteTime` comes from the application clock in the service layer. It only
+   affects the Nth-visit month boundary; limits never use it.
+5. The quote row is inserted, and only then does the response go out with
+   `quoteId` and `version`.
+
+### Redeem: `POST /redemptions`, then `POST /redemptions/{id}/confirm`
+
+1. Begin a transaction and insert the redemption as `IN_PROGRESS` with its
+   `Idempotency-Key`. A duplicate key returns the stored response.
+2. Load the quote. If it is older than 15 minutes, re-price under the active
+   version.
+3. Run the claim upsert for each applied rule that has a limit. A lost claim
+   adds the rule to `excluded`, and the cart is re-priced in memory.
+4. If steps 2 or 3 re-priced, insert a new quote row and point the redemption
+   at it (D4). Store final lines, trace and response as `PENDING_PAYMENT`, then
+   commit.
+5. Confirm runs one transaction: claims become `CONFIRMED`, `customer_visit`
+   is incremented, and the redemption becomes `CONFIRMED`.
+
+### Publish: `POST /rule-sets/{version}/publish`
+
+1. Parse, validate and compile the draft. Any error returns 422 and nothing
+   changes.
+2. One transaction marks the version `PUBLISHED`, moves the pointer with
+   `effective_at = now() + 2 s`, and sends `NOTIFY`.
+3. Each replica compiles the version in the background and swaps its
+   reference at `effective_at`.
+
+### Replay: `GET /quotes/{id}/replay`
+
+1. Load the quote and its version from the LRU cache, or load and compile it.
+2. Price the stored cart with the stored customer context (including limit
+   states and exclusions) and the stored quote time.
+3. Return the new result, both hashes and `match: true | false`.
+
+## Data model
+
+PostgreSQL 16 is the only datastore. Rule versions are append-only, quotes
+double as the audit log, and every limit decision lives on one row per customer
+and offer. Redis is not used: the one place it would help (claims with a TTL)
+is covered by a conditional upsert with an expiry column.
+
+| Table | Key columns | Purpose |
+|---|---|---|
+| `rule_set_version` | `version_id` PK, `content jsonb`, `content_sha256`, `status` (DRAFT, PUBLISHED), `created_by`, `created_at` | Immutable rule sets; a published row is never updated or deleted |
+| `active_rule_set` | single row `id = 1`, `version_id`, `effective_at`, `updated_at` | The one pointer that publishing moves |
+| `quote` | `quote_id uuid` PK, `version_id`, `engine_version`, `customer_id`, `branch_id`, `quoted_at`, `cart jsonb`, `customer_context jsonb`, `total_minor`, `discount_minor`, `lines jsonb`, `trace jsonb`, `result_sha256` | Everything needed to replay and audit a price |
+| `redemption` | `redemption_id` PK, `idempotency_key` UNIQUE, `quote_id`, `status` (IN_PROGRESS, PENDING_PAYMENT, CONFIRMED, EXPIRED), `reserved_until`, `final_total_minor`, `lines jsonb`, `trace jsonb`, `response jsonb` | The state-changing side; stores the response for idempotent replays |
+| `customer_offer_limit` | PK (`customer_id`, `limit_key`), `state` (RESERVED, CONFIRMED), `holder_redemption_id`, `reserved_until`, `last_redeemed_at` | Linearisable once-per-30-days claims (D7) |
+| `customer_visit` | PK (`customer_id`, `month`), `confirmed_orders` | Input to Nth-visit rules |
+
+Indexes beyond primary keys: `quote (customer_id, quoted_at)` for audit lookups
+and `redemption (status, reserved_until)` for the expiry job.
+
+### Rule JSON
+
+A rule separates **what it gives** (benefit), **what it touches** (scope),
+**when it is allowed** (conditions) and **how often** (limit).
+
+```json
+{
+  "id": "R-SHIRT-40",
+  "limitKey": null,
+  "priority": 50,
+  "exclusivityGroup": "APPAREL",
+  "level": "ITEM",
+  "scope": { "categories": ["shirts"], "skus": [] },
+  "conditions": [ { "type": "NTH_VISIT_IN_MONTH", "n": 3 } ],
+  "benefit": { "type": "PERCENT_OFF", "basisPoints": 4000 },
+  "limit": { "type": "ONCE_PER_CUSTOMER_PER_DAYS", "days": 30 }
+}
+```
+
+| Benefit type | Level | Fields |
+|---|---|---|
+| `PERCENT_OFF` | Item | `basisPoints` |
+| `FIXED_OFF` | Item | `amountMinor` (capped at unit price) |
+| `BUY_X_GET_Y` | Item | `buy` scope + count, `get` scope + count; cheapest get-eligible units free; `buy + get ≤ 6` (D1) |
+| `BUNDLE_PRICE` | Item | list of (scope, count), `bundlePriceMinor`; total count `≤ 6` (D1) |
+| `ORDER_THRESHOLD` | Order | `minGrossMinor`, `amountMinor` or `basisPoints` |
+
+## Consistency model
+
+Each kind of state gets its own guarantee: rule versions are **eventually
+consistent across replicas but never mixed inside a quote**, limit claims are
+**linearisable per customer and offer**, and quotes are **durable before they
+are returned**.
+
+### Rule versions: snapshot per request, scheduled switch
+
+- Published versions are immutable rows. Publishing changes only the
+  `active_rule_set` pointer, in one transaction, and sends
+  `NOTIFY rules_published`.
+- Each replica compiles the new version in the background, then swaps one
+  `AtomicReference<CompiledRuleSet>` at `effective_at` (publish time + 2 s).
+  Both replicas switch at the same instant, give or take clock skew.
+- A request reads the reference **once** at its start and uses only that
+  snapshot, so no quote can mix two versions.
+- If a notification is lost, a 2-second poll of the pointer catches up. In the
+  worst case replicas disagree for about 2 s. That is safe because every quote
+  records its version and replay always uses that version.
+
+### Customer limits: one atomic statement
+
+A redemption claims each once-per-30-days offer with a single conditional
+upsert. Postgres locks the conflicting row and re-evaluates the `WHERE` on its
+latest version, so concurrent claims on either replica serialise and exactly
+one wins. All times come from the database clock, so replica clock skew cannot
+open a window.
+
+```sql
+INSERT INTO customer_offer_limit (customer_id, limit_key, state, holder_redemption_id, reserved_until)
+VALUES (:customer, :limitKey, 'RESERVED', :redemption, now() + interval '10 minutes')
+ON CONFLICT (customer_id, limit_key) DO UPDATE
+   SET state = 'RESERVED',
+       holder_redemption_id = EXCLUDED.holder_redemption_id,
+       reserved_until = EXCLUDED.reserved_until
+ WHERE (customer_offer_limit.state = 'RESERVED'  AND customer_offer_limit.reserved_until < now())
+    OR (customer_offer_limit.state = 'CONFIRMED' AND customer_offer_limit.last_redeemed_at < now() - interval '30 days')
+RETURNING holder_redemption_id;   -- no row returned = claim lost
+```
+
+(The original also had a `state = 'RELEASED'` branch, which is removed: nothing
+ever sets that state (D7).)
+
+- **Where the claim lives:** quoting never claims; it is read-only. It does
+  read limit states, so a quote does not promise an offer the customer has
+  already used (D13). Creating a redemption reserves the claim for 10 minutes.
+  Confirming payment flips it to `CONFIRMED` and sets `last_redeemed_at`.
+- **Abandoned orders:** no sweeper is needed for correctness. An expired
+  reservation can simply be taken by the next claim (lazy expiry). A
+  1-minute job only marks the redemption `EXPIRED`, for reporting.
+- **Late confirm:** confirm updates the row only if this redemption still
+  holds an unexpired reservation. Otherwise it returns
+  `409 RESERVATION_EXPIRED` and the client redeems again.
+- **Losing a claim** is not an error. The order is re-priced with that rule
+  excluded, and the trace records `CUSTOMER_LIMIT_REACHED`.
+
+### Idempotency
+
+Creating a redemption, claiming limits and recording the response happen in
+one transaction that starts by inserting the redemption with its
+`Idempotency-Key` (unique). A concurrent duplicate blocks on that index, then
+reads and returns the stored response. A crash rolls the whole transaction
+back, so a retry starts clean. Quotes are read-only and need no key.
+
+### Determinism rules
+
+- No `HashMap` / `HashSet` iteration on the pricing path: sorted lists and
+  `TreeMap`, keyed by rule ID and SKU.
+- The search is single-threaded per quote, and its cut-off is a **node count,
+  never a time limit**.
+- No clock inside the core: `quoteTime` is an argument, stored on the quote.
+- Results are serialised to canonical JSON (sorted keys) and hashed;
+  `result_sha256` is the replay check.
+
+## Low-level design
+
+Everything that decides a price sits in `pricing.*`, which imports no Spring,
+JDBC or clock classes. An ArchUnit test fails the build if that boundary is
+crossed.
+
+| Package | Contents | Depends on |
+|---|---|---|
+| `api` | Controllers, request/response DTOs, validation, error mapping | `application` |
+| `application` | `QuoteService`, `RedemptionService`, `PublishService`, `ReplayService`; transactions live here | `pricing.core`, `registry`, `limits`, `persistence` |
+| `pricing.model` | `Rule`, `Benefit`, `Condition`, `Scope`, `Cart`, `UnitPool`, `Application` (immutable records, plain data, D6) | nothing |
+| `pricing.compile` | `RuleParser`, `RuleValidator`, `RuleCompiler`, `CompiledRuleSet` | `pricing.model` |
+| `pricing.solve` | `ComponentSplitter`, `CandidateGenerator`, `GreedySolver`, `BranchAndBoundSolver` | `pricing.model` |
+| `pricing.money` | `LargestRemainderAllocator`, rounding helpers | nothing |
+| `pricing.trace` | `TraceBuilder`, `RejectionReason`, `CanonicalJson`, `ResultHasher` | `pricing.model` |
+| `pricing.core` | `PricingEngine` running the pipeline, `InvariantGuard` | all `pricing.*` |
+| `registry` | `RuleRegistry` (active snapshot + LRU of 32 old versions), `VersionWatcher` | `pricing.compile`, `persistence` |
+| `limits` | `LimitClaimRepository` (the upsert), `VisitCounter` | `persistence` |
+| `harness/` | Separate Java module + k6: generator, load scripts, invariant checker, mock menu, golden JSON | HTTP API and DB only |
+
+The brute-force oracle lives only in `app/src/test`. The golden JSON lives in
+`harness/golden/` and is run in-process by a parameterised JUnit test (D15).
+
+### Core types
+
+```java
+// pricing.core: pure function, safe to call from tests, replay and simulation
+public interface PricingEngine {
+    PricingResult price(CompiledRuleSet rules, Cart cart, CustomerContext ctx,
+                        Instant quoteTime, SortedSet<RuleId> excluded);
+}
+
+public record Rule(RuleId id, String limitKey, int priority, String exclusivityGroup,
+                   Level level, Scope scope, List<Condition> conditions,
+                   Benefit benefit, Limit limit) {}
+
+public sealed interface Benefit
+        permits PercentOff, FixedOff, BuyXGetY, BundlePrice, OrderThreshold {}
+
+public sealed interface Condition permits NthVisitInMonth {
+    boolean holds(CustomerContext ctx, Instant quoteTime);
+}
+
+// One concrete way to apply a rule: how many units of each SKU it uses and what it saves
+public record Application(RuleId rule, List<Integer> consumedPerSku, long savingMinor) {}
+
+public final class CompiledRuleSet {          // built once per publish, never mutated
+    final long versionId;
+    final NavigableMap<Sku, List<Rule>> bySku;
+    final NavigableMap<Category, List<Rule>> byCategory;
+    final List<Rule> orderLevel;
+}
+```
+
+`CandidateGenerator` turns a rule into its applications with one exhaustive
+`switch` over the sealed `Benefit` type. Adding a benefit type means adding a
+record and a `case`, and the compiler flags any missing case (D6).
+
+### Pricing pipeline
+
+1. **Select.** Collect rules from `bySku` and `byCategory` for the cart's SKUs
+   only (typically 10 to 40 of 500). Drop rules whose conditions fail
+   (`CONDITION_NOT_MET`), and rules that are in `excluded` or whose limit is
+   used in the customer context (`CUSTOMER_LIMIT_REACHED`).
+2. **Compress.** Turn lines into a `UnitPool` of (SKU, unit price, count),
+   sorted by SKU. The search works on counts. Unit IDs such as `shirt#1` are
+   attached only at the end, which removes symmetric duplicate solutions.
+3. **Split.** Union-find over SKUs: a rule joins every SKU it touches, and
+   rules in the same exclusivity group are joined too. Each connected
+   component is solved independently.
+4. **Generate candidates.** Percent and fixed rules give one per-unit saving
+   per SKU. Bundles and buy X get Y give one application per distinct
+   combination of SKU counts that fills the offer (D1). A bundle saves the sum
+   of member prices minus the bundle price, and is dropped if that is not
+   positive. Buy X get Y saves the price of the cheapest `get.count`
+   get-eligible units in the combination (D11). A rule that matches but cannot
+   be filled is traced `INSUFFICIENT_UNITS` (D12).
+5. **Solve** with branch-and-bound (D5):
+   1. Seed the best-so-far answer with the greedy answer, so the result is never worse than greedy.
+   2. At the root, for each exclusivity group with at least 2 matching rules
+      in the component, enumerate one of those rules or none (D10).
+   3. Branch on how many times each multi-unit application (bundle, buy X get
+      Y) is used, in order of saving descending, then rule ID.
+   4. At a leaf, give every remaining unit its best per-unit rule. This is
+      exact, because per-unit rules do not interact once groups are fixed.
+   5. Prune with the bound below. Stop at 50,000 nodes and return the
+      best-so-far answer with `searchTruncated = true`.
+6. **Order stage** (D9). Among order-level rules whose `minGrossMinor` is met,
+   pick the best per exclusivity group (a `null` group is its own group); the
+   groups stack. The stacked discount is
+   `round_half_up(net × Σbp / 10000) + Σfixed`, capped at the item-level net,
+   then split back to the rules with the largest-remainder allocator for the
+   trace. One rounding keeps the final total non-decreasing in net. That is
+   why solving the item search first and the order stage second is still
+   exact.
+7. **Assign units.** Applications, in rule-ID order, take the lowest-index
+   free units of each SKU, giving stable IDs such as `shirt#1`.
+8. **Spread, trace, hash.** Item savings go to lines: a per-unit rule's saving
+   stays on its unit, and a bundle or buy-X-get-Y saving is spread over all
+   its units in proportion to unit price (D3). The order-level discount is
+   spread over lines by net. Then build the trace, serialise canonically, hash
+   it, and run the invariant guard.
+
+### Pruning bound
+
+For a node with saving `S` so far and remaining units `R`:
+
+```
+UB = S + Σ_{u ∈ R}  max_{a ∋ u}  ceil( saving(a) / |a| )
+```
+
+It is valid because the chosen applications are disjoint, and each
+application's saving equals the sum of its per-unit shares, none of which
+exceeds that unit's maximum (rounded-up) ratio (D8). A branch is pruned only
+when `UB` is strictly less than the best-so-far saving, so equal-total ties
+are still explored and settled by the tie-break.
+
+### Exact spread
+
+`LargestRemainderAllocator.allocate(D, weights[])`, all in `long` arithmetic:
+
+1. `N = Σ weights`. Each entry gets `floor(D × wᵢ / N)`.
+2. The leftover `r = D − Σ floors` is between 0 and the entry count.
+3. The `r` entries with the largest remainders (`D × wᵢ mod N`) get one extra
+   unit each. Equal remainders go to the later entry.
+
+1,000 over three equal lines gives 333, 333, 334. A line's refundable amount is
+its net minus its share, so returning the 334 line refunds 666. The same
+allocator spreads bundle and buy-X-get-Y savings (D3) and splits the stacked
+order discount between rules (D9).
+
+### Invariant guard
+
+Before any result leaves the core, `InvariantGuard` checks that:
+- line discounts sum to the total discount;
+- the total equals gross minus discount;
+- no unit appears in two non-stackable applications;
+- no line goes below zero.
+
+A violation throws, increments a metric and returns 500. A wrong price is
+never returned.
+
+### Trace reasons
+
+| Reason | When |
+|---|---|
+| `APPLIED` | Rule is in the chosen solution; lists units and saving |
+| `WORSE_TOTAL` | Rule matched, was eligible and not excluded by its group's choice, but is not in the chosen solution (D16) |
+| `EXCLUSIVE_WITH:<rule>` | Another rule in its exclusivity group was chosen |
+| `CONDITION_NOT_MET:<condition>` | For example, not the customer's Nth visit this month |
+| `THRESHOLD_NOT_MET` | Gross subtotal below the order-level threshold |
+| `INSUFFICIENT_UNITS` | Too few qualifying units to fill a bundle or buy X get Y (D12) |
+| `CUSTOMER_LIMIT_REACHED` | Once-per-30-days limit used or held by another redemption |
+
+The trace also carries `version`, `engineVersion` and `searchTruncated`.
+Rejected rules are listed in rule-ID order, so 1,000 runs produce identical
+bytes.
+
+## Latency budget
+
+Estimated p95 is 25 to 30 ms in the worst bounded case against the 50 ms
+target, because rules never come from the database on the request path and the
+search is capped by node count. These are estimates for Java 21 after JIT
+warm-up; the load script replaces them with measured numbers.
+
+| Stage | Typical (ms) | Bounded worst (ms) |
+|---|---|---|
+| HTTP + JSON parse and validation | 1 | 2 |
+| Snapshot read + rule selection + component split | < 0.5 | 1 |
+| Customer context read (one indexed query) | 1 | 3 |
+| Search (branch-and-bound) | 0.1 to 3 | about 15 at 50,000 nodes |
+| Spread, trace, canonical JSON, hash | < 0.5 | 1 |
+| Quote insert (pooled connection) | 1 to 3 | 8 |
+| **Total** | **about 4 to 9** | **about 30** |
+
+At 200 requests per second and about 5 ms of CPU each, load is about one core
+across two replicas.
+
+**Plan to stay inside it.**
+- k6 with 30-line carts, 500 rules, 200 rps for 5 minutes; p95 and p99 per
+  endpoint.
+- Warm up 60 s before measuring; G1 with a fixed 1 GB heap; HikariCP pool of
+  20 per replica.
+- A solver-node histogram, a truncated-search counter and a truncation rate,
+  all in Prometheus.
+- If p95 misses: profile with Java Flight Recorder. Then, in order of expected
+  gain: lower the node budget, cache candidate lists per (version, SKU set),
+  batch quote inserts through a bounded queue (only with a stated durability
+  trade-off).
+
+On a pathological cart where one component is very large, the node budget may
+stop the search before the optimum. The answer is then still at least as good
+as greedy, and is flagged `searchTruncated` in the trace.
+
+## Failure modes
+
+| Failure | Effect without handling | Handling |
+|---|---|---|
+| Two branches redeem the same limited offer in the same second | Offer used twice | Single-row conditional upsert; the loser is re-priced without it and traced `CUSTOMER_LIMIT_REACHED` |
+| Publish lands mid-request | Quote mixes v12 and v13 rules | Snapshot read once per request; switch only at `effective_at` |
+| `NOTIFY` lost or replica restarts | Replica prices on an old version | 2-second pointer poll; on start-up a replica loads the active version before reporting ready |
+| Invalid rule JSON published | Engine crashes at request time | Validate and compile before the publish transaction; a failing draft is rejected with errors and never becomes active |
+| Replica killed mid-redemption | Half-written claim or redemption | One transaction for redemption + claims; rollback leaves nothing; client retries with the same key |
+| Customer abandons after reserving | Offer locked forever | 10-minute reservation; an expired reservation can be taken by the next claim |
+| Payment confirmed after reservation expired | Offer confirmed against someone else's claim | Confirm updates only an unexpired reservation it holds; otherwise `409 RESERVATION_EXPIRED` |
+| Pathological cart explodes the search | p95 breach, thread starvation | 50,000-node budget; never worse than greedy; `searchTruncated` traced and counted |
+| Quote insert fails | Price returned with no audit record | Insert before responding; on failure return 503 with no quote ID |
+| Replay after an engine code change | Old quote no longer reproduces | `engine_version` stored; replay reports a version mismatch explicitly rather than a silent difference |
+| Database unavailable | All writes fail | Quotes and redemptions return 503; readiness probe fails so the load balancer drains the replica; no in-memory fallback that could break limits |
+
+## Testing strategy
+
+| Layer | What it proves | Tools | Key cases |
+|---|---|---|---|
+| Unit | Each benefit, condition, allocator and tie-break is right in isolation | JUnit 5, AssertJ | Shirts and cap gives 3400; 1,000 over three lines gives 333, 333, 334; exclusivity picks the lower total; refund of the 334 line is 666 |
+| Property-based | The optimiser, spread and order stage hold for thousands of random carts | jqwik | B&B total equals brute force on carts up to 8 units; B&B never worse than greedy; line discounts sum to the total; final total non-decreasing in item-level net (D9); same cart gives the same bytes twice |
+| Golden | Expected business answers | JUnit parameterised over JSON files | The 40-cart pack, including at least 8 greedy traps, expected values confirmed by brute force |
+| Architecture | The pure core stays pure | ArchUnit | `pricing.*` imports no Spring, JDBC, `java.time.Clock` or I/O |
+| Integration | Real Postgres behaviour, not mocks | Testcontainers (Postgres 16), Spring Boot test | 200 parallel claims on one customer give 1 winner and 1 CONFIRMED claim (D17); expired reservation can be claimed again; duplicate idempotency key returns the stored response; publish swaps atomically mid-load; crash mid-transaction leaves nothing |
+| System (harness) | The whole deployment under load and chaos | Docker Compose with 2 replicas, k6, invariant checker | Mid-load publish with no mixed-version quote; 200 old quotes replay to equal hashes; p95 under 50 ms; kill one replica during redemptions with no double claim |
+
+### Invariants checked on every harness run
+
+1. Line discounts sum exactly to the quote's total discount, in minor units.
+2. Total equals gross minus discount, and no line is negative.
+3. Each once-per-30-days offer has at most one confirmed redemption per
+   customer in any 30-day window.
+4. Every quote's rules all belong to its recorded version.
+5. Replaying a stored quote yields the same `result_sha256`.
+6. Pricing the same cart 1,000 times yields one distinct trace.
+
+## Deliberately left out
+
+| Left out | Why | Remaining risk |
+|---|---|---|
+| CDC (Debezium, Kafka) | Version propagation uses LISTEN/NOTIFY plus polling; the quote table is already the audit log | None for correctness; analytics would need it later |
+| Redis | The conditional upsert gives atomic claims with expiry in the database that already holds the truth | Claims add one database round trip per limited rule at redemption |
+| Memoised DP solver | Branch-and-bound alone is exact and fast on small components (D5) | None; one algorithm to test and explain |
+| Spend threshold on net subtotal | Keeps the item search and order stage independent | A customer can combine item discounts with a threshold met only before them |
+| Concurrency on Nth-visit | Visits count at confirm; two concurrent orders can both see visit N−1 | A customer can get an Nth-visit offer on two simultaneous orders |
+| Distributed tracing | Metrics answer the latency question at this scope | Cross-service debugging is harder |
+| Real payment provider, auth, tax | Outside the pricing problem | Mocked in the harness |
+
+## Next week
+
+1. **Rule simulation (Level 3):** `POST /simulations` re-prices last week's
+   stored carts under a draft version. The pure core makes this a batch loop
+   with no new pricing code.
+2. Candidate cache per (version, SKU set) to cut search set-up on repeated menus.
+3. Net-subtotal thresholds as a rule option, handled in the search leaves.
+4. Outbox table for redemption events if downstream systems need them.
