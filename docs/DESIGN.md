@@ -47,8 +47,8 @@ quotes).
 - **Nth visit in a month.** The order being priced is the customer's Nth
   confirmed order in the calendar month, Asia/Kolkata time. Visits are counted
   when a redemption is confirmed.
-- **Once per 30 days.** A rolling 720-hour window from the last confirmed
-  redemption, keyed by the rule's stable `limitKey`. A new version that edits
+- **Once per N days (default 30).** A rolling window of `limit.days` (1–365, D64)
+  from the last confirmed redemption, keyed by the rule's stable `limitKey`. A new version that edits
   the offer keeps the key, so limits survive republishing.
 - **Quote lifetime.** A quote is valid for 15 minutes. Redeeming a valid quote
   reuses its version. An expired quote is re-priced under the active version.
@@ -129,7 +129,8 @@ insert (the quote).
    on its stored basis. Otherwise re-price on a fresh basis: database `now()`,
    the version in force, fresh context (D46).
 3. Claim, in savepoint rounds (D44). Each round runs the claim upsert once for
-   every distinct limit key the current price applies (D47).
+   every distinct limit key the current price applies (D47), and once for the
+   Nth-visit slot it relies on (D65).
    - If any claim is lost, the round rolls back to the savepoint, those rules
      are excluded, the cart is re-priced, and a new round starts.
    - Only the final round's claims are kept.
@@ -167,6 +168,19 @@ start time, so the whole redemption shares one instant (D50).
    states and exclusions) and the stored quote time.
 3. Return the new result, both hashes and `match: true | false`.
 
+### Simulate: `POST /simulations` (Level 3, D62)
+
+"What would last week's orders have cost under this draft?"
+
+1. Compile the requested version, which may be an unpublished draft, for this
+   request only. It is never cached or activated.
+2. Load the CONFIRMED redemptions created in the window. The default window
+   is the 7 days before database `now()`, at most 5,000 orders.
+3. Re-price each order on its own stored basis (cart, customer context, quote
+   time, node budget) with only the rule set swapped.
+4. Return the totals, the difference, cheaper/dearer/unchanged counts and the
+   20 largest per-order changes. Nothing is written.
+
 ## Data model
 
 PostgreSQL 16 is the only datastore. Rule versions are append-only, quotes
@@ -180,8 +194,9 @@ is covered by a conditional upsert with an expiry column.
 | `active_rule_set` | single row `id = 1`, `version_id`, `previous_version_id`, `effective_at`, `updated_at` | The one pointer that publishing moves; version in force = `effective_at <= now() ? version_id : previous_version_id` (D43) |
 | `quote` | `quote_id uuid` PK, `version_id`, `engine_version`, `customer_id`, `branch_id`, `quoted_at`, `cart jsonb`, `customer_context jsonb`, `total_minor`, `discount_minor`, `lines jsonb`, `trace jsonb`, `result_sha256` | Everything needed to replay and audit a price |
 | `redemption` | `redemption_id` PK, `idempotency_key` UNIQUE, `quote_id` (the quote it was priced with), `requested_quote_id`, `status` (IN_PROGRESS, PENDING_PAYMENT, CONFIRMED, EXPIRED), `reserved_until`, `final_total_minor`, `lines jsonb`, `trace jsonb`, `claimed_limit_keys jsonb`, `response jsonb`, `created_at` | The state-changing side; stores the response for idempotent replays (V2 columns: D45) |
-| `customer_offer_limit` | PK (`customer_id`, `limit_key`), `state` (RESERVED, CONFIRMED), `holder_redemption_id`, `reserved_until`, `last_redeemed_at` | Linearisable once-per-30-days claims (D7) |
+| `customer_offer_limit` | PK (`customer_id`, `limit_key`), `state` (RESERVED, CONFIRMED), `holder_redemption_id`, `reserved_until`, `last_redeemed_at`, `window_days` | Linearisable once-per-N-days claims (D7, D64) |
 | `customer_visit` | PK (`customer_id`, `month`), `confirmed_orders` | Input to Nth-visit rules |
+| `customer_visit_slot` | PK (`customer_id`, `month`, `n`), `state` (RESERVED, CONFIRMED), `holder_redemption_id`, `reserved_until` | Linearisable Nth-visit slot claims: at most one order is visit n (D65) |
 
 Indexes beyond primary keys: `quote (customer_id, quoted_at)` for audit lookups
 and `redemption (status, reserved_until)` for the expiry job.
@@ -290,26 +305,42 @@ are returned**.
 
 ### Customer limits: one atomic statement
 
-A redemption claims each once-per-30-days offer with a single conditional
+A redemption claims each once-per-N-days offer with a single conditional
 upsert. Postgres locks the conflicting row and re-evaluates the `WHERE` on its
 latest version, so concurrent claims on either replica serialise and exactly
 one wins. All times come from the database clock, so replica clock skew cannot
 open a window.
 
 ```sql
-INSERT INTO customer_offer_limit (customer_id, limit_key, state, holder_redemption_id, reserved_until)
-VALUES (:customer, :limitKey, 'RESERVED', :redemption, now() + interval '10 minutes')
+INSERT INTO customer_offer_limit (customer_id, limit_key, state, holder_redemption_id, reserved_until, window_days)
+VALUES (:customer, :limitKey, 'RESERVED', :redemption, now() + interval '10 minutes', :ruleWindowDays)
 ON CONFLICT (customer_id, limit_key) DO UPDATE
    SET state = 'RESERVED',
        holder_redemption_id = EXCLUDED.holder_redemption_id,
-       reserved_until = EXCLUDED.reserved_until
+       reserved_until = EXCLUDED.reserved_until,
+       window_days = EXCLUDED.window_days
  WHERE (customer_offer_limit.state = 'RESERVED'  AND customer_offer_limit.reserved_until < now())
-    OR (customer_offer_limit.state = 'CONFIRMED' AND customer_offer_limit.last_redeemed_at < now() - interval '30 days')
+    OR (customer_offer_limit.state = 'CONFIRMED'
+        AND customer_offer_limit.last_redeemed_at < now() - make_interval(days => EXCLUDED.window_days))
 RETURNING holder_redemption_id;   -- no row returned = claim lost
 ```
 
-(The original also had a `state = 'RELEASED'` branch, which is removed: nothing
-ever sets that state (D7).)
+Two changes from the original statement:
+- The `state = 'RELEASED'` branch is removed, because nothing ever sets that
+  state (D7).
+- The fixed `interval '30 days'` is replaced by the redeemed rule's own window
+  (D64).
+
+**Nth-visit slots (D65)** use the same pattern on `customer_visit_slot
+(customer, month, n)`:
+- A redemption whose price applies an Nth-visit rule claims slot n, in the same
+  savepoint round as its limit claims.
+- A lost slot becomes a "taken" slot in the customer context. The cart is
+  re-priced and the rule fails its condition (`CONDITION_NOT_MET`).
+- At redemption, visit numbers confirmed since the quote are also marked taken.
+- At confirm, the order counts as visit n only if exactly n−1 visits are
+  confirmed; otherwise 409 `VISIT_SLOT_TAKEN`, and redeeming again gives the
+  correct price.
 
 - **Where the claim lives:** quoting never claims; it is read-only. It does
   read limit states, so a quote does not promise an offer the customer has
@@ -350,8 +381,8 @@ crossed.
 
 | Package | Contents | Depends on |
 |---|---|---|
-| `api` | `QuoteController`, `RuleSetController`, `RedemptionController`; DTOs; `CartValidator`; `ApiExceptionHandler` (stable error codes, D39) | `application` |
-| `application` | `QuoteService`, `ReplayService`, `PublishService`, `RedemptionService` (transactions live here); `QuotePricer` (prices on a basis and stores it, shared by all three); `PricingMetrics`; `ReservationExpiryJob` | `pricing.*`, `registry`, `limits`, `persistence` |
+| `api` | `QuoteController`, `RuleSetController`, `RedemptionController`, `SimulationController`; DTOs; `CartValidator`; `ApiExceptionHandler` (stable error codes, D39) | `application` |
+| `application` | `QuoteService`, `ReplayService`, `PublishService`, `RedemptionService`, `SimulationService` (transactions live here); `QuotePricer` (prices on a basis and stores it, shared by all three); `PricingMetrics`; `ReservationExpiryJob` | `pricing.*`, `registry`, `limits`, `persistence` |
 | `pricing.model` | `Rule`, the five `Benefit` records, `NthVisitInMonth` (`Condition`), `Limit`, `Scope`, `Cart`, `CustomerContext`, `UnitPool`, `Application` (immutable records, plain data, D6) | nothing |
 | `pricing.compile` | `RuleParser` + `JsonFields` (structure), `RuleValidator` (values), `RuleCompiler`, `CompiledRuleSet` (TreeMap indexes by SKU and category) | `pricing.model` |
 | `pricing.solve` | `CandidateGenerator` (+ `OfferEnumerator`), `ComponentSplitter`, `GreedySolver`, `BranchAndBoundSolver` (+ `DominatedRules`, D56), `SolutionOrder` (the D2/D27 tie-break), `ItemSearch` (candidates → split → solve), `OrderStage` | `pricing.model`, `pricing.money` |
@@ -638,7 +669,6 @@ answer with a 5,000,000-node reference, on the same carts (D58).
 | Redis | The conditional upsert gives atomic claims with expiry in the database that already holds the truth | Claims add one database round trip per limited rule at redemption |
 | Memoised DP solver | Branch-and-bound alone is exact and fast on small components (D5) | None; one algorithm to test and explain |
 | Spend threshold on net subtotal | Keeps the item search and order stage independent | A customer can combine item discounts with a threshold met only before them |
-| Concurrency on Nth-visit (D52) | Visits count at confirm; two concurrent orders can both see visit N−1 | A customer can get an Nth-visit offer on two simultaneous orders. Planned fix: a unique visit-slot claim `(customer, month, n)` at redemption; losing it re-prices with `CONDITION_NOT_MET` |
 | Distributed tracing | Metrics answer the latency question at this scope | Cross-service debugging is harder |
 | Real payment provider, auth, tax | Outside the pricing problem | Mocked in the harness |
 
@@ -649,11 +679,7 @@ In priority order (the README has the same list):
 1. **Lagrangian relaxation of the exclusivity constraints,** for a group-level
    bound tight enough to prune most group combinations: the measured cause of
    truncation (D56, D58).
-2. **Nth-visit slot claims** `(customer, month, n)` at redemption (D52).
-3. **Configurable limit windows** via `make_interval(days => :days)` (D35).
-4. **Rule simulation (Level 3):** `POST /simulations` re-prices last week's
-   stored carts under a draft version. The pure core makes this a batch loop
-   with no new pricing code.
-5. Candidate cache per (version, SKU set); net-subtotal thresholds as a rule
+2. Candidate cache per (version, SKU set); net-subtotal thresholds as a rule
    option.
-6. Outbox table for redemption events if downstream systems need them.
+3. Outbox table for redemption events if downstream systems need them.
+4. Asynchronous simulation for windows beyond 5,000 orders.

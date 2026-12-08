@@ -20,23 +20,26 @@ public class LimitClaimRepository {
     }
 
     /**
-     * The design's conditional upsert, word for word except the RELEASED branch (D7). Postgres locks a
+     * The design's conditional upsert, except the RELEASED branch (D7) and the window: the redeemed
+     * rule's own window ({@code EXCLUDED.window_days}) replaces the fixed 30 days (D64). Postgres locks a
      * conflicting row and re-evaluates the WHERE on its latest committed version, so concurrent claims
      * on any replica queue up and exactly one finds the row claimable.
      *
      * @return true if this redemption now holds the claim; false if it is held or used (claim lost)
      */
-    public boolean claim(String customerId, String limitKey, UUID redemptionId) {
+    public boolean claim(String customerId, String limitKey, int windowDays, UUID redemptionId) {
         return !jdbc.queryForList("""
-                INSERT INTO customer_offer_limit (customer_id, limit_key, state, holder_redemption_id, reserved_until)
-                VALUES (?, ?, 'RESERVED', ?, now() + interval '10 minutes')
+                INSERT INTO customer_offer_limit (customer_id, limit_key, state, holder_redemption_id, reserved_until, window_days)
+                VALUES (?, ?, 'RESERVED', ?, now() + interval '10 minutes', ?)
                 ON CONFLICT (customer_id, limit_key) DO UPDATE
                    SET state = 'RESERVED',
                        holder_redemption_id = EXCLUDED.holder_redemption_id,
-                       reserved_until = EXCLUDED.reserved_until
+                       reserved_until = EXCLUDED.reserved_until,
+                       window_days = EXCLUDED.window_days
                  WHERE (customer_offer_limit.state = 'RESERVED'  AND customer_offer_limit.reserved_until < now())
-                    OR (customer_offer_limit.state = 'CONFIRMED' AND customer_offer_limit.last_redeemed_at < now() - interval '30 days')
-                RETURNING holder_redemption_id""", UUID.class, customerId, limitKey, redemptionId).isEmpty();
+                    OR (customer_offer_limit.state = 'CONFIRMED'
+                        AND customer_offer_limit.last_redeemed_at < now() - make_interval(days => EXCLUDED.window_days))
+                RETURNING holder_redemption_id""", UUID.class, customerId, limitKey, redemptionId, windowDays).isEmpty();
     }
 
     /**

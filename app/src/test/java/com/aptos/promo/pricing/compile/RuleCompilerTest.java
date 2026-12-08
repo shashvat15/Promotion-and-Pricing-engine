@@ -127,6 +127,18 @@ class RuleCompilerTest {
     }
 
     @Test
+    void limitWindowsFromOneDayToAYearAreAccepted() {
+        String rule = """
+                {"rules": [{"id": "L", "limitKey": "k", "priority": 0, "level": "ITEM", "scope": {"skus": ["x"]},
+                  "benefit": {"type": "FIXED_OFF", "amountMinor": 100}, "limit": {"type": "ONCE_PER_CUSTOMER_PER_DAYS", "days": %d}}]}""";
+
+        assertThat(RuleCompiler.compile(1, rule.formatted(7)).rule("L").orElseThrow().limit().days()).isEqualTo(7);
+        assertThat(RuleCompiler.compile(1, rule.formatted(365)).rule("L")).isPresent();
+        assertThatThrownBy(() -> RuleCompiler.compile(1, rule.formatted(0))).hasMessageContaining("limit.days must be between 1 and 365");
+        assertThatThrownBy(() -> RuleCompiler.compile(1, rule.formatted(366))).hasMessageContaining("limit.days must be between 1 and 365");
+    }
+
+    @Test
     void anExclusivityGroupCannotMixItemAndOrderRules() {
         String json = """
                 {"rules": [

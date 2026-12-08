@@ -17,12 +17,14 @@ public class RedemptionRepository {
 
     /** A redemption locked for confirm. {@code live} is "reserved_until > now()" on the database clock. */
     public record LockedRedemption(String status, boolean live, String customerId, String claimedLimitKeysJson,
-                                   int claimedCount) {
+                                   int claimedCount, String claimedVisitMonth, Integer claimedVisitSlot) {
     }
 
     /** The final state of a redemption, written in the same transaction that claimed its limits. */
+    /** @param claimedVisitMonth and claimedVisitSlot are null when no Nth-visit slot was claimed (D65) */
     public record Completion(UUID redemptionId, UUID pricedQuoteId, Instant reservedUntil, long finalTotalMinor,
-                             String linesJson, String traceJson, String claimedLimitKeysJson, String responseJson) {
+                             String linesJson, String traceJson, String claimedLimitKeysJson, String claimedVisitMonth,
+                             Integer claimedVisitSlot, String responseJson) {
     }
 
     private final JdbcTemplate jdbc;
@@ -55,22 +57,24 @@ public class RedemptionRepository {
         jdbc.update("""
                 UPDATE redemption
                    SET status = 'PENDING_PAYMENT', quote_id = ?, reserved_until = ?, final_total_minor = ?,
-                       lines = ?::jsonb, trace = ?::jsonb, claimed_limit_keys = ?::jsonb, response = ?::jsonb
+                       lines = ?::jsonb, trace = ?::jsonb, claimed_limit_keys = ?::jsonb,
+                       claimed_visit_month = ?, claimed_visit_slot = ?, response = ?::jsonb
                  WHERE redemption_id = ?""",
                 c.pricedQuoteId(), Timestamp.from(c.reservedUntil()), c.finalTotalMinor(), c.linesJson(),
-                c.traceJson(), c.claimedLimitKeysJson(), c.responseJson(), c.redemptionId());
+                c.traceJson(), c.claimedLimitKeysJson(), c.claimedVisitMonth(), c.claimedVisitSlot(), c.responseJson(),
+                c.redemptionId());
     }
 
     /** Row lock on the redemption so two confirms of one redemption run one after the other. */
     public Optional<LockedRedemption> lockForConfirm(UUID redemptionId) {
         return jdbc.query("""
                 SELECT r.status, r.reserved_until > now(), q.customer_id, r.claimed_limit_keys::text,
-                       jsonb_array_length(r.claimed_limit_keys)
+                       jsonb_array_length(r.claimed_limit_keys), r.claimed_visit_month, r.claimed_visit_slot
                   FROM redemption r JOIN quote q ON q.quote_id = r.quote_id
                  WHERE r.redemption_id = ?
                    FOR UPDATE OF r""",
                 (rs, n) -> new LockedRedemption(rs.getString(1), rs.getBoolean(2), rs.getString(3), rs.getString(4),
-                        rs.getInt(5)),
+                        rs.getInt(5), rs.getString(6), rs.getObject(7, Integer.class)),
                 redemptionId).stream().findFirst();
     }
 

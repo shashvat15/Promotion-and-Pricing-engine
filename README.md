@@ -105,13 +105,29 @@ Invoke-RestMethod -Method Post -Uri "http://localhost/redemptions/$($r.redemptio
 | Same `Idempotency-Key` again | the identical `redemptionId`, not a second redemption |
 | Each response | carries an `X-Upstream` header that alternates between the two replicas |
 
+### Step 2b: "what would last week's orders have cost under this draft?" (Level 3)
+
+This creates a draft with 50% off shirts, **without publishing it**, and simulates the orders confirmed
+in the last 7 days: the one you confirmed in step 2.
+
+| bash | PowerShell |
+|---|---|
+| `curl -X POST localhost/rule-sets -H 'Content-Type: application/json' -d '{"rules": [{"id": "Y50", "priority": 0, "level": "ITEM", "scope": {"categories": ["shirts"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 5000}}]}'` | `$draft = Invoke-RestMethod -Method Post -Uri http://localhost/rule-sets -ContentType 'application/json' -Body '{"rules": [{"id": "Y50", "priority": 0, "level": "ITEM", "scope": {"categories": ["shirts"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 5000}}]}'` |
+| `curl -X POST localhost/simulations -H 'Content-Type: application/json' -d '{"version": 2}'` (use the version you got) | `Invoke-RestMethod -Method Post -Uri http://localhost/simulations -ContentType 'application/json' -Body "{`"version`": $($draft.version)}"` |
+
+✅ **Expect** `orders: 1`, `actualTotalMinor: 3400`, `simulatedTotalMinor: 3000`,
+`differenceMinor: -400`, `cheaper: 1`, with that order listed under `largestChanges`.
+
+The simulation is read-only: quote the same cart again and it still costs **3400**, because the draft
+was never published.
+
 ### Step 3: the test suite (≈ 1 min, needs Docker)
 
 | bash | PowerShell |
 |---|---|
 | `cd app && ./mvnw test && cd ..` | `cd app; .\mvnw.cmd test; cd ..` |
 
-✅ **Expect** `Tests run: 147, Failures: 0, Errors: 0, Skipped: 0` and `BUILD SUCCESS`.
+✅ **Expect** `Tests run: 156, Failures: 0, Errors: 0, Skipped: 0` and `BUILD SUCCESS`.
 
 A red `ERROR … simulated crash` stack trace in the middle is **deliberate**. `RedemptionCrashTest`
 crashes a redemption after its claim is made, then proves nothing was left behind.
@@ -133,6 +149,9 @@ docker run --rm --network promo_default -v "${K6}:/scripts" grafana/k6:0.54.0 ru
 # a new 500-rule version is published in the middle of 200 quotes/s (≈ 1 min)
 docker run --rm --network promo_default -v "${K6}:/scripts" grafana/k6:0.54.0 run --quiet /scripts/midload.js
 
+# 50 orders at once for one customer whose price includes a first-visit-of-the-month discount (≈ 10 s)
+docker run --rm --network promo_default -v "${K6}:/scripts" grafana/k6:0.54.0 run --quiet /scripts/nth-visits.js
+
 # the latency target: 200 quotes/s, 30-line carts, 500 rules, 60 s warm-up + 5 min measured (≈ 6.5 min, optional)
 docker run --rm --network promo_default -v "${K6}:/scripts" grafana/k6:0.54.0 run --quiet /scripts/load.js
 ```
@@ -143,6 +162,7 @@ docker run --rm --network promo_default -v "${K6}:/scripts" grafana/k6:0.54.0 ru
 |---|---|
 | `redemptions.js` | `offer won: 1 (must be 1)  lost: 199  confirmed: 200`, then `thresholds: all passed` |
 | `midload.js` | `quotes mixing two versions: 0`, about 1,200 old quotes replayed with `0 mismatched`, then `thresholds: all passed` |
+| `nth-visits.js` | `first-visit discount given: 1 (must be 1)`, `confirmed: 50`, then `thresholds: all passed` |
 | `load.js` | p95 ≈ 13 ms, p99 ≈ 47–49 ms, `failed: 0.000%` |
 
 ### Step 5: check every invariant over everything stored so far (≈ 30 s)
@@ -151,7 +171,7 @@ docker run --rm --network promo_default -v "${K6}:/scripts" grafana/k6:0.54.0 ru
 |---|---|
 | `app/mvnw -q -f harness/checker/pom.xml compile exec:java` | `.\app\mvnw.cmd -q -f harness\checker\pom.xml compile exec:java` |
 
-✅ **Expect** eight lines starting `PASS`, then `ALL PASS: 8 of 8 invariants hold`.
+✅ **Expect** nine lines starting `PASS`, then `ALL PASS: 9 of 9 invariants hold`.
 
 The money and version invariants are checked over **every** stored quote, not a sample. An invariant
 with nothing to check reports FAIL ("not proven"), never a vacuous pass.
@@ -165,12 +185,14 @@ during 200 quotes/s, restarts it, and then runs every invariant.
 |---|---|
 | `app/mvnw -q -f harness/checker/pom.xml compile exec:java -Dexec.mainClass=com.aptos.promo.checker.ChaosRun` | `.\app\mvnw.cmd -q -f harness\checker\pom.xml compile exec:java "-Dexec.mainClass=com.aptos.promo.checker.ChaosRun"` |
 
-✅ **Expect** the following, then `ALL PASS: 8 of 8 invariants hold`:
+✅ **Expect** the following, then `ALL PASS: 9 of 9 invariants hold`:
 
 - **Scenario 1:** `offer won: 1 (must be 1)`, with all 200 confirmed. A few calls are retried with
   the same Idempotency-Key, and none creates a second redemption.
 - **Scenario 2:** about 0.03% of quotes fail. Those are the requests in flight on the killed
   replica. The max latency is about 1 s, as nginx fails over within its 1 s connect timeout.
+- **Scenario 3:** 50 concurrent first visits by one customer: exactly 1 gets the first-visit
+  discount (no kill).
 
 ### Step 6: look around, then stop
 
@@ -203,6 +225,7 @@ during 200 quotes/s, restarts it, and then runs every invariant.
 | `GET /quotes/{id}/replay` | → `{original, replayed, originalHash, replayedHash, match}` |
 | `POST /redemptions` (header `Idempotency-Key`) | `{quoteId}` → `201 {redemptionId, status: "PENDING_PAYMENT", totalMinor, trace, reservedUntil}` |
 | `POST /redemptions/{id}/confirm` | → `{status: "CONFIRMED"}` or `409 RESERVATION_EXPIRED` |
+| `POST /simulations` | `{version, from?, to?}` → what the confirmed orders in the window (default: the last 7 days) would have cost under `version`, which may be an unpublished draft: `{orders, actualTotalMinor, simulatedTotalMinor, differenceMinor, cheaper, dearer, unchanged, largestChanges:[…]}`. Read-only (Level 3, D62) |
 
 Money is always integer minor units (paise); percentages are basis points.
 
@@ -212,7 +235,7 @@ Money is always integer minor units (paise); percentages are basis points.
 | 422 | `INVALID_REQUEST` | Cart is invalid (missing fields, duplicate SKU, quantity < 1, > 100 lines, …) |
 | 400 | `MALFORMED_REQUEST` | Body is not the expected JSON (e.g. a fractional price); a missing `Idempotency-Key` |
 | 404 | `NOT_FOUND` | Unknown quote, rule-set version or redemption |
-| 409 | `ALREADY_PUBLISHED` · `IDEMPOTENCY_KEY_REUSED` · `RESERVATION_EXPIRED` · `QUOTE_NOT_REPRODUCIBLE` | See D41, D48, D49, D51 |
+| 409 | `ALREADY_PUBLISHED` · `IDEMPOTENCY_KEY_REUSED` · `RESERVATION_EXPIRED` · `QUOTE_NOT_REPRODUCIBLE` · `VISIT_SLOT_TAKEN` | See D41, D48, D49, D51, D65 |
 | 503 | `DATABASE_UNAVAILABLE` | No in-memory fallback: without the database, quotes cannot be stored and limits cannot be protected |
 | 500 | `INVARIANT_VIOLATION` | The invariant guard refused a price that does not add up (a bug; counted in a metric) |
 
@@ -259,11 +282,6 @@ cut off by node count, never by time, so the same cart always gets the same answ
   and node budget, but with today's engine code. If a code change alters a price, replay shows
   `match: false` with both `engineVersion`s visible (D40), and redeeming that quote is refused with
   `QUOTE_NOT_REPRODUCIBLE` rather than charging a price the customer never saw (D51).
-- **Nth-visit offers under concurrency (D52).** An Nth-visit rule is checked against *confirmed*
-  visits. Two orders in flight at once both see N−1 visits, so both can get the Nth-visit discount.
-  Once-per-30-days limits are **not** affected: they are race-safe.
-- **Fixed 30-day limit window (D35).** `limit.days` must be 30, because the claim SQL uses a fixed
-  window.
 - **A replica crash fails its in-flight requests (D61).** When a replica is killed, the requests it
   is serving at that moment fail: about 0.03% of quotes in the chaos run. nginx does not resend
   non-idempotent POSTs. Clients retry: a redemption retried with the same Idempotency-Key gets the
@@ -277,14 +295,11 @@ cut off by node count, never by time, so the same cart always gets the same answ
 1. **Lagrangian relaxation of exclusivity constraints.** A group-level bound tight enough to prune
    most group combinations, the measured cause of truncation (D56). The goal is to cut the 0.43%
    of non-optimal answers without raising p99.
-2. **Nth-visit slot claims.** Claim a unique `(customer, month, n)` row at redemption, with the same
-   pattern as limit claims, and re-price with `CONDITION_NOT_MET` when the slot is lost (D52).
-3. **Configurable limit windows.** `make_interval(days => :days)` in the claim and context SQL (D35).
-4. **Rule simulation (Level 3).** `POST /simulations`: re-price last week's stored carts under a
-   draft version. The pure core makes this a batch loop with no new pricing code.
-5. **A candidate cache per (version, SKU set)** for repeated menus, and net-subtotal thresholds as a
+2. **A candidate cache per (version, SKU set)** for repeated menus, and net-subtotal thresholds as a
    rule option.
-6. **An outbox table** for redemption events, if downstream systems need them.
+3. **An outbox table** for redemption events, if downstream systems need them.
+4. **Asynchronous simulation** for windows beyond 5,000 orders: a job table plus polling, instead
+   of one synchronous request.
 
 ## Repository layout
 

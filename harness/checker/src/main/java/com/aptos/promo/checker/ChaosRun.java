@@ -40,7 +40,10 @@ public final class ChaosRun {
         print(load);
         waitHealthy();
 
-        System.out.println("\n== Invariants after both scenarios ==");
+        System.out.println("\n== Scenario 3: 50 concurrent first visits by one customer (no kill; exercises invariant 3b) ==");
+        print(k6(k6Dir, "/scripts/nth-visits.js"));
+
+        System.out.println("\n== Invariants after all scenarios ==");
         InvariantChecker.main(new String[0]);   // prints PASS/FAIL and exits 1 on any failure
     }
 

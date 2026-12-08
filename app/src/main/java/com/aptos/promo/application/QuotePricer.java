@@ -39,6 +39,11 @@ public class QuotePricer {
         public Basis {
             excluded = Collections.unmodifiableSortedSet(new TreeSet<>(excluded));
         }
+
+        /** The same basis with a different customer context, e.g. after a lost Nth-visit slot (D65). */
+        public Basis withCustomer(CustomerContext changed) {
+            return new Basis(rules, cart, changed, at, nodeBudget, excluded);
+        }
     }
 
     private final CustomerContextRepository inputs;

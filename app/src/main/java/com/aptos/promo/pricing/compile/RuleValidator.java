@@ -28,7 +28,8 @@ final class RuleValidator {
      */
     static final int MAX_UNITS_PER_OFFER = 6;
 
-    static final int LIMIT_WINDOW_DAYS = 30;
+    /** Matches the CHECK on customer_offer_limit.window_days (D64). */
+    static final int MAX_LIMIT_WINDOW_DAYS = 365;
 
     private RuleValidator() {
     }
@@ -54,9 +55,8 @@ final class RuleValidator {
             if ((r.limit() == null) != (r.limitKey() == null || r.limitKey().isBlank())) {
                 errors.add(p + "limit and limitKey must be given together");
             }
-            // The claim upsert uses a fixed 30-day window (D35); any other value would be silently ignored.
-            if (r.limit() != null && r.limit().days() != LIMIT_WINDOW_DAYS) {
-                errors.add(p + "limit.days must be " + LIMIT_WINDOW_DAYS);
+            if (r.limit() != null && (r.limit().days() < 1 || r.limit().days() > MAX_LIMIT_WINDOW_DAYS)) {
+                errors.add(p + "limit.days must be between 1 and " + MAX_LIMIT_WINDOW_DAYS);
             }
             for (Condition c : r.conditions()) {
                 if (c instanceof NthVisitInMonth nth && nth.n() < 1) {

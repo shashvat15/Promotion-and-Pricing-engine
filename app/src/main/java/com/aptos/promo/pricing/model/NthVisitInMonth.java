@@ -4,7 +4,7 @@ import java.time.Instant;
 import java.time.YearMonth;
 import java.time.ZoneId;
 
-/** Holds when this order would be the customer's Nth confirmed order in the calendar month (IST). */
+/** Holds when this order would be the customer's Nth confirmed order in the calendar month (IST) and slot n is free. */
 public record NthVisitInMonth(int n) implements Condition {
 
     public static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Kolkata");
@@ -14,7 +14,9 @@ public record NthVisitInMonth(int n) implements Condition {
         YearMonth month = YearMonth.from(quoteTime.atZone(BUSINESS_ZONE));
         // A context read for another month says nothing about this one: treat it as zero visits.
         int confirmedSoFar = month.equals(context.month()) ? context.confirmedOrdersThisMonth() : 0;
-        return confirmedSoFar + 1 == n;
+        // A slot another order holds or has taken (D65) means this order cannot be the Nth visit.
+        boolean slotTaken = month.equals(context.month()) && context.takenVisitSlots().contains(n);
+        return confirmedSoFar + 1 == n && !slotTaken;
     }
 
     public String type() {

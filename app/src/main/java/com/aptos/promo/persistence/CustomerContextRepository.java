@@ -45,16 +45,24 @@ public class CustomerContextRepository {
                        (SELECT confirmed_orders FROM customer_visit v WHERE v.customer_id = ? AND v.month = t.month),
                        ARRAY(SELECT limit_key FROM customer_offer_limit
                               WHERE customer_id = ?
-                                AND ((state = 'CONFIRMED' AND last_redeemed_at >= t.at - interval '30 days')
+                                AND ((state = 'CONFIRMED' AND last_redeemed_at >= t.at - make_interval(days => window_days))
                                   OR (state = 'RESERVED'  AND reserved_until  >= t.at))
-                              ORDER BY limit_key)
+                              ORDER BY limit_key),
+                       -- Nth-visit slots another live redemption holds this month (D65); a confirmed slot
+                       -- needs no listing, because its visit is already in confirmed_orders.
+                       ARRAY(SELECT n FROM customer_visit_slot s
+                              WHERE s.customer_id = ? AND s.month = t.month
+                                AND s.state = 'RESERVED' AND s.reserved_until >= t.at
+                              ORDER BY n)
                   FROM t""",
                 (rs, n) -> {
                     Array keys = rs.getArray(5);
+                    Array slots = rs.getArray(6);
                     CustomerContext customer = new CustomerContext(YearMonth.parse(rs.getString(2)), rs.getInt(4),
-                            new TreeSet<>(Arrays.asList((String[]) keys.getArray())));
+                            new TreeSet<>(Arrays.asList((String[]) keys.getArray())),
+                            new TreeSet<>(Arrays.asList((Integer[]) slots.getArray())));
                     return new QuoteInputs(rs.getTimestamp(1).toInstant(), rs.getLong(3), customer);
                 },
-                customerId, customerId);
+                customerId, customerId, customerId);
     }
 }
