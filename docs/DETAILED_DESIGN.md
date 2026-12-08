@@ -658,6 +658,8 @@ answer with a 5,000,000-node reference, on the same carts (D58).
 3. Each once-per-30-days offer has at most one confirmed redemption per
    customer in any 30-day window.
 4. Every quote's rules all belong to its recorded version.
+   4b. Quotes of different versions never interleave in database time, so a
+   publish switches every replica at one instant (D67).
 5. Replaying a stored quote yields the same `result_sha256`.
 6. Pricing the same cart 1,000 times yields one distinct trace.
 
