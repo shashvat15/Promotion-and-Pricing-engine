@@ -85,9 +85,9 @@ insert (the quote).
                                   |
    +--------- Pricing service: 2 stateless replicas (Java 21, Spring Boot) ---------+
    |  API layer                                 Rule registry                       |
-   |  quote, redemption, publish, replay        active compiled snapshot            |
-   |  Idempotency-Key on redemptions            (AtomicReference), LRU of 32 old    |
-   |  loads customer context, stores quote      versions; LISTEN/NOTIFY + 2 s poll  |
+   |  quote, redemption, publish, replay        compiled versions, LRU of 32,       |
+   |  Idempotency-Key on redemptions            single-flight compile on a miss;    |
+   |  one read: DB now + version + context      pre-compile on NOTIFY + 2 s poll    |
    |                                                                                |
    |  Pricing core (pure function)              Limit service                       |
    |  select, compress, split, solve,           one conditional upsert per claim    |
@@ -106,14 +106,17 @@ insert (the quote).
 
 1. The API validates the cart: positive counts, one currency, at most 100
    lines, no duplicate SKU.
-2. `RuleRegistry.current()` is read once. That snapshot prices the whole request.
-3. Customer context (confirmed orders this month, limit states) is read with
-   one indexed query.
+2. One query, at one database `now()`, returns three things (D43):
+   - that `now()`;
+   - the rule-set version in force at that `now()`;
+   - the customer context: confirmed orders in the IST month of that `now()`,
+     and the limit keys in use at that `now()`.
+3. The compiled version comes from the registry: from memory, or compiled once
+   on a miss (single-flight). That one object prices the whole request.
 4. `PricingEngine.price(...)` returns the total, lines, trace and result hash.
-   `quoteTime` comes from the application clock in the service layer. It only
-   affects the Nth-visit month boundary; limits never use it.
-5. The quote row is inserted, and only then does the response go out with
-   `quoteId` and `version`.
+   `quoteTime` is the database `now()` from step 2.
+5. The quote row is inserted with `quoted_at` = that same `now()`. Only then
+   does the response go out with `quoteId` and `version`.
 
 ### Redeem: `POST /redemptions`, then `POST /redemptions/{id}/confirm`
 
@@ -133,10 +136,14 @@ insert (the quote).
 
 1. Parse, validate and compile the draft. Any error returns 422 and nothing
    changes.
-2. One transaction marks the version `PUBLISHED`, moves the pointer with
-   `effective_at = now() + 2 s`, and sends `NOTIFY`.
-3. Each replica compiles the version in the background and swaps its
-   reference at `effective_at`.
+2. One transaction does three things:
+   - marks the version `PUBLISHED`;
+   - sets `previous_version_id` to the version in force right now, then moves
+     `version_id` with `effective_at = now() + 2 s`;
+   - sends `NOTIFY`.
+3. Each replica pre-compiles the new version on NOTIFY or the 2 s poll. From
+   `effective_at`, the database hands the new version to every request on every
+   replica (D43).
 
 ### Replay: `GET /quotes/{id}/replay`
 
@@ -155,7 +162,7 @@ is covered by a conditional upsert with an expiry column.
 | Table | Key columns | Purpose |
 |---|---|---|
 | `rule_set_version` | `version_id` PK, `content jsonb`, `content_sha256`, `status` (DRAFT, PUBLISHED), `created_by`, `created_at` | Immutable rule sets; a published row is never updated or deleted |
-| `active_rule_set` | single row `id = 1`, `version_id`, `effective_at`, `updated_at` | The one pointer that publishing moves |
+| `active_rule_set` | single row `id = 1`, `version_id`, `previous_version_id`, `effective_at`, `updated_at` | The one pointer that publishing moves; version in force = `effective_at <= now() ? version_id : previous_version_id` (D43) |
 | `quote` | `quote_id uuid` PK, `version_id`, `engine_version`, `customer_id`, `branch_id`, `quoted_at`, `cart jsonb`, `customer_context jsonb`, `total_minor`, `discount_minor`, `lines jsonb`, `trace jsonb`, `result_sha256` | Everything needed to replay and audit a price |
 | `redemption` | `redemption_id` PK, `idempotency_key` UNIQUE, `quote_id`, `status` (IN_PROGRESS, PENDING_PAYMENT, CONFIRMED, EXPIRED), `reserved_until`, `final_total_minor`, `lines jsonb`, `trace jsonb`, `response jsonb` | The state-changing side; stores the response for idempotent replays |
 | `customer_offer_limit` | PK (`customer_id`, `limit_key`), `state` (RESERVED, CONFIRMED), `holder_redemption_id`, `reserved_until`, `last_redeemed_at` | Linearisable once-per-30-days claims (D7) |
@@ -163,6 +170,19 @@ is covered by a conditional upsert with an expiry column.
 
 Indexes beyond primary keys: `quote (customer_id, quoted_at)` for audit lookups
 and `redemption (status, reserved_until)` for the expiry job.
+
+Schema details (`V1__schema.sql`):
+- Version 0, an empty published rule set, is seeded and active, so a fresh
+  system is ready (D36).
+- A trigger refuses any UPDATE or DELETE of a published row.
+- `customer_visit.month` is `'YYYY-MM'` in Asia/Kolkata time.
+- `limit.days` must be 30, because the claim SQL uses a fixed 30-day window
+  (D35).
+
+The customer-context read is a single round trip. A limit key counts as used
+while it is CONFIRMED within the last 30 days or RESERVED by a live redemption.
+That is exactly the opposite of the upsert's "can be claimed" condition, and it
+uses the same database clock.
 
 ### Rule JSON
 
@@ -223,19 +243,35 @@ consistent across replicas but never mixed inside a quote**, limit claims are
 **linearisable per customer and offer**, and quotes are **durable before they
 are returned**.
 
-### Rule versions: snapshot per request, scheduled switch
+### Rule versions: the database decides, per request (D43)
 
 - Published versions are immutable rows. Publishing changes only the
   `active_rule_set` pointer, in one transaction, and sends
-  `NOTIFY rules_published`.
-- Each replica compiles the new version in the background, then swaps one
-  `AtomicReference<CompiledRuleSet>` at `effective_at` (publish time + 2 s).
-  Both replicas switch at the same instant, give or take clock skew.
-- A request reads the reference **once** at its start and uses only that
-  snapshot, so no quote can mix two versions.
-- If a notification is lost, a 2-second poll of the pointer catches up. In the
-  worst case replicas disagree for about 2 s. That is safe because every quote
-  records its version and replay always uses that version.
+  `NOTIFY rules_published`. The pointer holds two versions:
+  - `version_id`, in force from `effective_at` (publish time + 2 s, database
+    clock);
+  - `previous_version_id`, in force until then.
+- **Every quote asks the database which version is in force**, in the same
+  single query that reads the customer context, and at that query's `now()`.
+  All replicas therefore switch at exactly the same instant on one clock. Replica
+  clock skew, a lost NOTIFY or a restart cannot make two replicas disagree.
+  `now()` is also stored as `quoted_at` and passed to the core as `quoteTime`,
+  so version choice, audit timestamp and time-based rules share one instant.
+- A publish that lands while another is still in its 2-second window keeps the
+  version actually in force as `previous_version_id`. A version replaced within
+  its window is never served.
+- **No quote mixes versions**: the request prices with one compiled object for
+  that version.
+- The registry compiles any published version on demand, **single-flight**
+  (`computeIfAbsent` → one `CompletableFuture` per version). A replica that
+  missed a publish compiles it once, however many requests arrive together. It
+  keeps an LRU of 32 versions for replay.
+- `VersionWatcher` only pre-compiles, so that miss is rare. It reacts to
+  `LISTEN` on a dedicated connection and to a 2-second poll. At start-up it
+  compiles both versions the pointer can resolve to before readiness turns UP
+  (the `ruleRegistry` health check).
+- Publishing an already published version is a 409. Rolling back means creating
+  a new draft with the old content (D41).
 
 ### Customer limits: one atomic statement
 
@@ -522,8 +558,8 @@ as greedy, and is flagged `searchTruncated` in the trace.
 | Failure | Effect without handling | Handling |
 |---|---|---|
 | Two branches redeem the same limited offer in the same second | Offer used twice | Single-row conditional upsert; the loser is re-priced without it and traced `CUSTOMER_LIMIT_REACHED` |
-| Publish lands mid-request | Quote mixes v12 and v13 rules | Snapshot read once per request; switch only at `effective_at` |
-| `NOTIFY` lost or replica restarts | Replica prices on an old version | 2-second pointer poll; on start-up a replica loads the active version before reporting ready |
+| Publish lands mid-request | Quote mixes v12 and v13 rules | The version is chosen once per request by the database and priced with one compiled object |
+| `NOTIFY` lost, replica restarts, or replica clocks skewed | Replicas disagree on the version for a while | The database picks the version per request on its own clock (D43); a replica missing that version compiles it once (single-flight) |
 | Invalid rule JSON published | Engine crashes at request time | Validate and compile before the publish transaction; a failing draft is rejected with errors and never becomes active |
 | Replica killed mid-redemption | Half-written claim or redemption | One transaction for redemption + claims; rollback leaves nothing; client retries with the same key |
 | Customer abandons after reserving | Offer locked forever | 10-minute reservation; an expired reservation can be taken by the next claim |
@@ -531,7 +567,8 @@ as greedy, and is flagged `searchTruncated` in the trace.
 | Pathological cart explodes the search | p95 breach, thread starvation | 50,000-node budget; never worse than greedy; `searchTruncated` traced and counted |
 | Quote insert fails | Price returned with no audit record | Insert before responding; on failure return 503 with no quote ID |
 | Replay after an engine code change | Old quote no longer reproduces | `engine_version` stored; replay reports a version mismatch explicitly rather than a silent difference |
-| Database unavailable | All writes fail | Quotes and redemptions return 503; readiness probe fails so the load balancer drains the replica; no in-memory fallback that could break limits |
+| Database unavailable | All writes fail | Quotes and redemptions return 503 `DATABASE_UNAVAILABLE`; readiness probe fails so the load balancer drains the replica; no in-memory fallback that could break limits |
+| Malformed or fractional money in a request | 12.5 silently truncated to 12 | Jackson rejects floats for integer fields, unknown fields and null primitives (400); semantic problems are 422 with every error listed (D39) |
 
 ## Testing strategy
 
@@ -541,7 +578,7 @@ as greedy, and is flagged `searchTruncated` in the trace.
 | Property-based | The optimiser, spread and order stage hold for thousands of random carts | jqwik | B&B returns the identical winner as brute force (same total, priority score, applications and units per rule) on carts up to 8 units; B&B never worse than greedy; line discounts sum to the total; final total non-decreasing in item-level net (D9); same cart gives the same bytes twice |
 | Golden | Expected business answers | JUnit parameterised over JSON files in `harness/golden/` | The 40-cart pack with 9 greedy traps. Hand-computed totals, applied/rejected lists and line amounts, each also confirmed by brute force; for traps, greedy's worse total is asserted too (D34) |
 | Architecture | The pure core stays pure | ArchUnit | `pricing.*` imports no Spring, JDBC, `java.time.Clock`, I/O, randomness, `now()` calls or hash-ordered collections (D32) |
-| Integration | Real Postgres behaviour, not mocks | Testcontainers (Postgres 16), Spring Boot test | 200 parallel claims on one customer give 1 winner and 1 CONFIRMED claim (D17); expired reservation can be claimed again; duplicate idempotency key returns the stored response; publish swaps atomically mid-load; crash mid-transaction leaves nothing |
+| Integration | Real Postgres behaviour, not mocks | Testcontainers (Postgres 16), Spring Boot test | 200 parallel claims on one customer give 1 winner and 1 CONFIRMED claim (D17); expired reservation can be claimed again; duplicate idempotency key returns the stored response; crash mid-transaction leaves nothing; mid-load publish never mixes versions; every quote with `quoted_at >= effective_at` uses the new version and none before it; a version replaced within 2 s is never served; 50 concurrent quotes on a stale replica compile once; invalid rule set is 422 and changes nothing |
 | System (harness) | The whole deployment under load and chaos | Docker Compose with 2 replicas, k6, invariant checker | Mid-load publish with no mixed-version quote; 200 old quotes replay to equal hashes; p95 under 50 ms; kill one replica during redemptions with no double claim |
 
 ### Invariants checked on every harness run

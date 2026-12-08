@@ -9,6 +9,12 @@ spring:
       maximum-pool-size: 20
   flyway:
     locations: classpath:db/migration
+  jackson:
+    deserialization:
+      # Money is integer minor units: 12.5 must be rejected, never truncated to 12.
+      accept-float-as-int: false
+      fail-on-unknown-properties: true
+      fail-on-null-for-primitives: true
 
 server:
   port: 8080
@@ -27,5 +33,6 @@ management:
       group:
         # Readiness includes the database: if Postgres is down this replica reports
         # not-ready instead of serving quotes it cannot store.
+        # ruleRegistry: not ready until the active rule-set version is compiled and loaded.
         readiness:
-          include: readinessState, db
+          include: readinessState, db, ruleRegistry
