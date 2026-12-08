@@ -1,6 +1,7 @@
 package com.aptos.promo.api;
 
 import com.aptos.promo.application.ConflictException;
+import com.aptos.promo.application.InvalidSimulationException;
 import com.aptos.promo.application.NotFoundException;
 import com.aptos.promo.pricing.compile.InvalidRuleSetException;
 import com.aptos.promo.pricing.core.InvariantViolationException;
@@ -41,6 +42,11 @@ public class ApiExceptionHandler {
     @ExceptionHandler(InvalidRequestException.class)
     ResponseEntity<ApiError> invalidRequest(InvalidRequestException e) {
         return status(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST", "request is invalid", e.errors());
+    }
+
+    @ExceptionHandler(InvalidSimulationException.class)
+    ResponseEntity<ApiError> invalidSimulation(InvalidSimulationException e) {
+        return status(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_REQUEST", e.getMessage(), List.of(e.getMessage()));
     }
 
     @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class,
