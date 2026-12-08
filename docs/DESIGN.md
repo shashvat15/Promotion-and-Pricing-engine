@@ -173,13 +173,38 @@ A rule separates **what it gives** (benefit), **what it touches** (scope),
 }
 ```
 
-| Benefit type | Level | Fields |
+A rule set is `{"rules": [ ... ]}` (D19). Unknown fields are rejected, and every
+number must be an integer. The top-level `scope` is used only by PERCENT_OFF and
+FIXED_OFF. The multi-unit benefits carry their own scopes:
+
+```json
+{"type": "BUY_X_GET_Y",
+ "buy": {"scope": {"categories": ["shirts"]}, "count": 2},
+ "get": {"scope": {"skus": ["cap"]}, "count": 1}}
+
+{"type": "BUNDLE_PRICE", "bundlePriceMinor": 2500,
+ "items": [{"scope": {"skus": ["shirt"]}, "count": 1},
+           {"scope": {"skus": ["cap"]},   "count": 1}]}
+
+{"type": "ORDER_THRESHOLD", "minGrossMinor": 100000, "basisPoints": 1000}
+```
+
+| Benefit type | Level | Fields and limits |
 |---|---|---|
-| `PERCENT_OFF` | Item | `basisPoints` |
-| `FIXED_OFF` | Item | `amountMinor` (capped at unit price) |
-| `BUY_X_GET_Y` | Item | `buy` scope + count, `get` scope + count; cheapest get-eligible units free; `buy + get ≤ 6` (D1) |
-| `BUNDLE_PRICE` | Item | list of (scope, count), `bundlePriceMinor`; total count `≤ 6` (D1) |
-| `ORDER_THRESHOLD` | Order | `minGrossMinor`, `amountMinor` or `basisPoints` |
+| `PERCENT_OFF` | Item | `basisPoints` 1–10000; needs `scope` |
+| `FIXED_OFF` | Item | `amountMinor` ≥ 1 (capped at unit price); needs `scope` |
+| `BUY_X_GET_Y` | Item | `buy` and `get`, each `{scope, count}`; `buy + get ≤ 6` (D1); the cheapest get-eligible units in the mix are free (D11, D24) |
+| `BUNDLE_PRICE` | Item | `items` list of `{scope, count}`, 2–6 units in total (D22); `bundlePriceMinor` ≥ 0 |
+| `ORDER_THRESHOLD` | Order | `minGrossMinor`; exactly one of `amountMinor` or `basisPoints` |
+
+The validator also checks:
+- rule IDs are unique;
+- `level` matches the benefit;
+- `limit` and `limitKey` are given together;
+- NTH_VISIT_IN_MONTH has `n ≥ 1`;
+- no exclusivity group mixes ITEM and ORDER rules (D20).
+
+Every error is reported at once, with its path, in the 422.
 
 ## Consistency model
 
@@ -268,7 +293,7 @@ crossed.
 | `application` | `QuoteService`, `RedemptionService`, `PublishService`, `ReplayService`; transactions live here | `pricing.core`, `registry`, `limits`, `persistence` |
 | `pricing.model` | `Rule`, `Benefit`, `Condition`, `Scope`, `Cart`, `UnitPool`, `Application` (immutable records, plain data, D6) | nothing |
 | `pricing.compile` | `RuleParser`, `RuleValidator`, `RuleCompiler`, `CompiledRuleSet` | `pricing.model` |
-| `pricing.solve` | `ComponentSplitter`, `CandidateGenerator`, `GreedySolver`, `BranchAndBoundSolver` | `pricing.model` |
+| `pricing.solve` | `ComponentSplitter`, `CandidateGenerator` (+ `OfferEnumerator`), `GreedySolver`, `BranchAndBoundSolver`, `OrderStage` | `pricing.model`, `pricing.money` |
 | `pricing.money` | `LargestRemainderAllocator`, rounding helpers | nothing |
 | `pricing.trace` | `TraceBuilder`, `RejectionReason`, `CanonicalJson`, `ResultHasher` | `pricing.model` |
 | `pricing.core` | `PricingEngine` running the pipeline, `InvariantGuard` | all `pricing.*` |
@@ -283,12 +308,13 @@ The brute-force oracle lives only in `app/src/test`. The golden JSON lives in
 
 ```java
 // pricing.core: pure function, safe to call from tests, replay and simulation
+// IDs, SKUs and categories are plain Strings (D18).
 public interface PricingEngine {
     PricingResult price(CompiledRuleSet rules, Cart cart, CustomerContext ctx,
-                        Instant quoteTime, SortedSet<RuleId> excluded);
+                        Instant quoteTime, SortedSet<String> excludedRuleIds);
 }
 
-public record Rule(RuleId id, String limitKey, int priority, String exclusivityGroup,
+public record Rule(String id, String limitKey, int priority, String exclusivityGroup,
                    Level level, Scope scope, List<Condition> conditions,
                    Benefit benefit, Limit limit) {}
 
@@ -300,12 +326,12 @@ public sealed interface Condition permits NthVisitInMonth {
 }
 
 // One concrete way to apply a rule: how many units of each SKU it uses and what it saves
-public record Application(RuleId rule, List<Integer> consumedPerSku, long savingMinor) {}
+public record Application(Rule rule, List<Integer> consumed, long savingMinor) {}   // D18
 
 public final class CompiledRuleSet {          // built once per publish, never mutated
     final long versionId;
-    final NavigableMap<Sku, List<Rule>> bySku;
-    final NavigableMap<Category, List<Rule>> byCategory;
+    final NavigableMap<String, List<Rule>> bySku;
+    final NavigableMap<String, List<Rule>> byCategory;
     final List<Rule> orderLevel;
 }
 ```
@@ -331,8 +357,11 @@ record and a `case`, and the compiler flags any missing case (D6).
    combination of SKU counts that fills the offer (D1). A bundle saves the sum
    of member prices minus the bundle price, and is dropped if that is not
    positive. Buy X get Y saves the price of the cheapest `get.count`
-   get-eligible units in the combination (D11). A rule that matches but cannot
-   be filled is traced `INSUFFICIENT_UNITS` (D12).
+   get-eligible units in the combination (D11, D24). A rule that matches but
+   cannot be filled is traced `INSUFFICIENT_UNITS` (D12). Enumeration stops at
+   2,000 mixes per rule and flags the result `searchTruncated` (D21). Only a
+   pathological cart reaches this, e.g. 30 SKUs of one category in a 3-unit
+   bundle.
 5. **Solve** with branch-and-bound (D5):
    1. Seed the best-so-far answer with the greedy answer, so the result is never worse than greedy.
    2. At the root, for each exclusivity group with at least 2 matching rules
@@ -343,9 +372,10 @@ record and a `case`, and the compiler flags any missing case (D6).
       exact, because per-unit rules do not interact once groups are fixed.
    5. Prune with the bound below. Stop at 50,000 nodes and return the
       best-so-far answer with `searchTruncated = true`.
-6. **Order stage** (D9). Among order-level rules whose `minGrossMinor` is met,
-   pick the best per exclusivity group (a `null` group is its own group); the
-   groups stack. The stacked discount is
+6. **Order stage** (D9, D23). Among order-level rules whose `minGrossMinor` is
+   met, pick the best per exclusivity group (a `null` group is its own group),
+   ranked by the exact value `net×bp + 10000×fixed`, then higher priority, then
+   smaller ID. The groups stack. The stacked discount is
    `round_half_up(net × Σbp / 10000) + Σfixed`, capped at the item-level net,
    then split back to the rules with the largest-remainder allocator for the
    trace. One rounding keeps the final total non-decreasing in net. That is

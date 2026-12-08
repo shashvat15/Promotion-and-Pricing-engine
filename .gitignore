@@ -1,5 +1,7 @@
 # Build output
 target/
+# jqwik's local record of failed samples
+.jqwik-database
 
 # IDE
 .idea/
