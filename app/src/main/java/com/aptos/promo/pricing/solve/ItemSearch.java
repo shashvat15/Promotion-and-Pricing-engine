@@ -7,7 +7,9 @@ import com.aptos.promo.pricing.model.UnitPool;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.SortedMap;
+import java.util.SortedSet;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * Item-level search for a whole cart: generate candidates, split into components, solve each
@@ -25,11 +27,14 @@ public final class ItemSearch {
     /** @param rules eligible item-level rules (conditions hold, limits free), in any order */
     public static SearchResult solve(UnitPool pool, List<Rule> rules, long nodeBudget) {
         SortedMap<String, List<Application>> candidatesByRule = new TreeMap<>();
+        SortedSet<String> cannotBeApplied = new TreeSet<>();
         boolean capped = false;
         for (Rule rule : rules) {
             Candidates c = CandidateGenerator.generate(rule, pool);
             capped |= c.capped();
-            if (!c.applications().isEmpty()) {
+            if (c.applications().isEmpty()) {
+                cannotBeApplied.add(rule.id());
+            } else {
                 candidatesByRule.put(rule.id(), c.applications());
             }
         }
@@ -46,6 +51,6 @@ public final class ItemSearch {
             nodes += s.nodes();
             truncated |= s.solution().truncated();
         }
-        return new SearchResult(new Solution(applications, saving, truncated), nodes, components.size());
+        return new SearchResult(new Solution(applications, saving, truncated), nodes, components.size(), cannotBeApplied);
     }
 }

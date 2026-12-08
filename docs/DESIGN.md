@@ -318,11 +318,18 @@ The brute-force oracle lives only in `app/src/test`. The golden JSON lives in
 
 ```java
 // pricing.core: pure function, safe to call from tests, replay and simulation
-// IDs, SKUs and categories are plain Strings (D18).
-public interface PricingEngine {
-    PricingResult price(CompiledRuleSet rules, Cart cart, CustomerContext ctx,
-                        Instant quoteTime, SortedSet<String> excludedRuleIds);
+// IDs, SKUs and categories are plain Strings (D18). One concrete engine (D28).
+public final class PricingEngine {
+    public PricingEngine(long nodeBudget) { ... }
+    public PricingOutcome price(CompiledRuleSet rules, Cart cart, CustomerContext ctx,
+                                Instant quoteTime, SortedSet<String> excludedRuleIds);
 }
+
+public record PricingOutcome(PricingResult result, String canonicalJson, String resultSha256, long searchNodes) {}
+public record PricingResult(long version, String engineVersion, long grossMinor, long discountMinor,
+                            long totalMinor, List<LineResult> lines, Trace trace) {}       // hashed (D30)
+public record Trace(List<AppliedRule> applied, List<RejectedRule> rejected, long version,
+                    String engineVersion, boolean searchTruncated) {}
 
 public record Rule(String id, String limitKey, int priority, String exclusivityGroup,
                    Level level, Scope scope, List<Condition> conditions,
@@ -402,7 +409,8 @@ record and a `case`, and the compiler flags any missing case (D6).
 8. **Spread, trace, hash.** Item savings go to lines: a per-unit rule's saving
    stays on its unit, and a bundle or buy-X-get-Y saving is spread over all
    its units in proportion to unit price (D3). The order-level discount is
-   spread over lines by net. Then build the trace, serialise canonically, hash
+   spread over lines, in cart order, by item-level net (D31). The hash covers
+   the result without the quote ID (D30). Then build the trace, serialise canonically, hash
    it, and run the invariant guard.
 
 ### Pruning bound
@@ -457,8 +465,21 @@ never returned.
 | `CUSTOMER_LIMIT_REACHED` | Once-per-30-days limit used or held by another redemption |
 
 The trace also carries `version`, `engineVersion` and `searchTruncated`.
-Rejected rules are listed in rule-ID order, so 1,000 runs produce identical
-bytes.
+`applied` and `rejected` are each listed in rule-ID order, so 1,000 runs produce
+identical bytes.
+- Conditions are checked before limits.
+- Applied order-level rules show `units: []` and their share of the order
+  discount.
+- Only rules indexed under the cart's SKUs and categories, plus the order-level
+  rules, appear (D29).
+
+Example:
+
+```json
+{"applied":[{"rule":"Y","saving":1600,"units":["shirt#1","shirt#2"]}],
+ "engineVersion":"1.0.0","rejected":[{"reason":"WORSE_TOTAL","rule":"X"}],
+ "searchTruncated":false,"version":12}
+```
 
 ## Latency budget
 
@@ -519,7 +540,7 @@ as greedy, and is flagged `searchTruncated` in the trace.
 | Unit | Each benefit, condition, allocator and tie-break is right in isolation | JUnit 5, AssertJ | Shirts and cap gives 3400; 1,000 over three lines gives 333, 333, 334; exclusivity picks the lower total; refund of the 334 line is 666 |
 | Property-based | The optimiser, spread and order stage hold for thousands of random carts | jqwik | B&B returns the identical winner as brute force (same total, priority score, applications and units per rule) on carts up to 8 units; B&B never worse than greedy; line discounts sum to the total; final total non-decreasing in item-level net (D9); same cart gives the same bytes twice |
 | Golden | Expected business answers | JUnit parameterised over JSON files | The 40-cart pack, including at least 8 greedy traps, expected values confirmed by brute force |
-| Architecture | The pure core stays pure | ArchUnit | `pricing.*` imports no Spring, JDBC, `java.time.Clock` or I/O |
+| Architecture | The pure core stays pure | ArchUnit | `pricing.*` imports no Spring, JDBC, `java.time.Clock`, I/O, randomness, `now()` calls or hash-ordered collections (D32) |
 | Integration | Real Postgres behaviour, not mocks | Testcontainers (Postgres 16), Spring Boot test | 200 parallel claims on one customer give 1 winner and 1 CONFIRMED claim (D17); expired reservation can be claimed again; duplicate idempotency key returns the stored response; publish swaps atomically mid-load; crash mid-transaction leaves nothing |
 | System (harness) | The whole deployment under load and chaos | Docker Compose with 2 replicas, k6, invariant checker | Mid-load publish with no mixed-version quote; 200 old quotes replay to equal hashes; p95 under 50 ms; kill one replica during redemptions with no double claim |
 
