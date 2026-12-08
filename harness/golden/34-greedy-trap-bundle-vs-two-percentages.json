@@ -1,0 +1,13 @@
+{"description": "Burger+fries bundle saves 100 (biggest single). 12% off the burger (60) + 20% off fries (60) = 120 is better.",
+ "greedyIsWrong": true,
+ "ruleSet": {"rules": [
+   {"id": "B12", "priority": 0, "level": "ITEM", "scope": {"skus": ["burger"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 1200}},
+   {"id": "BUNDLE", "priority": 0, "level": "ITEM", "benefit": {"type": "BUNDLE_PRICE", "bundlePriceMinor": 700, "items": [
+     {"scope": {"skus": ["burger"]}, "count": 1}, {"scope": {"skus": ["fries"]}, "count": 1}]}},
+   {"id": "F20", "priority": 0, "level": "ITEM", "scope": {"skus": ["fries"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 2000}}]},
+ "cart": {"lines": [
+   {"sku": "burger", "category": "mains", "unitPriceMinor": 500, "quantity": 1},
+   {"sku": "fries", "category": "sides", "unitPriceMinor": 300, "quantity": 1}]},
+ "expected": {"totalMinor": 680, "greedyTotalMinor": 700,
+   "applied": [{"rule": "B12", "saving": 60, "units": ["burger#1"]}, {"rule": "F20", "saving": 60, "units": ["fries#1"]}],
+   "rejected": [{"rule": "BUNDLE", "reason": "WORSE_TOTAL"}]}}

@@ -1,0 +1,8 @@
+{"description": "10% off orders of 5000+: gross 10000 -> 1000 off, spread 400/600 by line net.",
+ "ruleSet": {"rules": [
+   {"id": "O", "priority": 0, "level": "ORDER", "benefit": {"type": "ORDER_THRESHOLD", "minGrossMinor": 5000, "basisPoints": 1000}}]},
+ "cart": {"lines": [
+   {"sku": "a", "category": "x", "unitPriceMinor": 4000, "quantity": 1},
+   {"sku": "b", "category": "x", "unitPriceMinor": 6000, "quantity": 1}]},
+ "expected": {"totalMinor": 9000, "applied": [{"rule": "O", "saving": 1000, "units": []}], "rejected": [],
+   "lines": [{"sku": "a", "orderDiscountShareMinor": 400}, {"sku": "b", "orderDiscountShareMinor": 600}]}}

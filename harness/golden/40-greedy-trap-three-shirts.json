@@ -1,0 +1,11 @@
+{"description": "Worked example with a third shirt. Greedy: X (1000) + 40% on the spare shirt (800) = 1800. Optimum: 40% on all three = 2400.",
+ "greedyIsWrong": true,
+ "ruleSet": {"rules": [
+   {"id": "X", "priority": 0, "level": "ITEM", "benefit": {"type": "BUY_X_GET_Y",
+     "buy": {"scope": {"skus": ["shirt"]}, "count": 2}, "get": {"scope": {"skus": ["cap"]}, "count": 1}}},
+   {"id": "Y", "priority": 0, "level": "ITEM", "scope": {"categories": ["shirts"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 4000}}]},
+ "cart": {"lines": [
+   {"sku": "shirt", "category": "shirts", "unitPriceMinor": 2000, "quantity": 3},
+   {"sku": "cap", "category": "hats", "unitPriceMinor": 1000, "quantity": 1}]},
+ "expected": {"totalMinor": 4600, "greedyTotalMinor": 5200,
+   "applied": [{"rule": "Y", "saving": 2400, "units": ["shirt#1", "shirt#2", "shirt#3"]}], "rejected": [{"rule": "X", "reason": "WORSE_TOTAL"}]}}

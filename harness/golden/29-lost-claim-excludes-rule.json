@@ -1,0 +1,8 @@
+{"description": "Redemption lost the claim on L (excluded): repriced with the 10% only, L traced CUSTOMER_LIMIT_REACHED.",
+ "excludedRuleIds": ["L"],
+ "ruleSet": {"rules": [
+   {"id": "L", "limitKey": "latte-30", "priority": 0, "level": "ITEM", "scope": {"skus": ["latte"]},
+    "benefit": {"type": "PERCENT_OFF", "basisPoints": 3000}, "limit": {"type": "ONCE_PER_CUSTOMER_PER_DAYS", "days": 30}},
+   {"id": "U", "priority": 0, "level": "ITEM", "scope": {"skus": ["latte"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 1000}}]},
+ "cart": {"lines": [{"sku": "latte", "category": "coffee", "unitPriceMinor": 250, "quantity": 1}]},
+ "expected": {"totalMinor": 225, "applied": [{"rule": "U", "saving": 25}], "rejected": [{"rule": "L", "reason": "CUSTOMER_LIMIT_REACHED"}]}}

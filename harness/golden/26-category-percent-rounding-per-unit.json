@@ -1,0 +1,9 @@
+{"description": "12.5% per unit: 333 -> 41.625 -> 42, 667 -> 83.375 -> 83, 1001 -> 125.125 -> 125. Saving 250.",
+ "ruleSet": {"rules": [
+   {"id": "SNACK", "priority": 0, "level": "ITEM", "scope": {"categories": ["snacks"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 1250}}]},
+ "cart": {"lines": [
+   {"sku": "s-a", "category": "snacks", "unitPriceMinor": 333, "quantity": 1},
+   {"sku": "s-b", "category": "snacks", "unitPriceMinor": 667, "quantity": 1},
+   {"sku": "s-c", "category": "snacks", "unitPriceMinor": 1001, "quantity": 1}]},
+ "expected": {"totalMinor": 1751, "applied": [{"rule": "SNACK", "saving": 250}], "rejected": [],
+   "lines": [{"sku": "s-a", "itemDiscountMinor": 42}, {"sku": "s-b", "itemDiscountMinor": 83}, {"sku": "s-c", "itemDiscountMinor": 125}]}}

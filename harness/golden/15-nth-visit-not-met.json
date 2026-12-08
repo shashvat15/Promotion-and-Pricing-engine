@@ -1,0 +1,6 @@
+{"description": "First visit of the month: the 3rd-visit offer does not apply.",
+ "ruleSet": {"rules": [
+   {"id": "V", "priority": 0, "level": "ITEM", "scope": {"categories": ["coffee"]},
+    "conditions": [{"type": "NTH_VISIT_IN_MONTH", "n": 3}], "benefit": {"type": "PERCENT_OFF", "basisPoints": 2000}}]},
+ "cart": {"lines": [{"sku": "latte", "category": "coffee", "unitPriceMinor": 250, "quantity": 2}]},
+ "expected": {"totalMinor": 500, "applied": [], "rejected": [{"rule": "V", "reason": "CONDITION_NOT_MET:NTH_VISIT_IN_MONTH"}]}}

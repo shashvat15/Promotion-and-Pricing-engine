@@ -1,0 +1,8 @@
+{"description": "Burger+fries for 350 (saves 100) applies to all four pairs: 400 off.",
+ "ruleSet": {"rules": [
+   {"id": "COMBO", "priority": 0, "level": "ITEM", "benefit": {"type": "BUNDLE_PRICE", "bundlePriceMinor": 350, "items": [
+     {"scope": {"skus": ["burger"]}, "count": 1}, {"scope": {"skus": ["fries"]}, "count": 1}]}}]},
+ "cart": {"lines": [
+   {"sku": "burger", "category": "mains", "unitPriceMinor": 300, "quantity": 4},
+   {"sku": "fries", "category": "sides", "unitPriceMinor": 150, "quantity": 4}]},
+ "expected": {"totalMinor": 1400, "applied": [{"rule": "COMBO", "saving": 400}], "rejected": []}}

@@ -1,0 +1,10 @@
+{"description": "Any 2 drinks + 1 burger for 500: cola+juice saves most (250); water stays full price.",
+ "ruleSet": {"rules": [
+   {"id": "DEAL", "priority": 0, "level": "ITEM", "benefit": {"type": "BUNDLE_PRICE", "bundlePriceMinor": 500, "items": [
+     {"scope": {"categories": ["drinks"]}, "count": 2}, {"scope": {"skus": ["burger"]}, "count": 1}]}}]},
+ "cart": {"lines": [
+   {"sku": "burger", "category": "mains", "unitPriceMinor": 400, "quantity": 1},
+   {"sku": "cola", "category": "drinks", "unitPriceMinor": 150, "quantity": 1},
+   {"sku": "juice", "category": "drinks", "unitPriceMinor": 200, "quantity": 1},
+   {"sku": "water", "category": "drinks", "unitPriceMinor": 100, "quantity": 1}]},
+ "expected": {"totalMinor": 600, "applied": [{"rule": "DEAL", "saving": 250, "units": ["burger#1", "cola#1", "juice#1"]}], "rejected": []}}

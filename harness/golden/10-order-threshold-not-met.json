@@ -1,0 +1,5 @@
+{"description": "Gross 4000 is below the 5000 threshold.",
+ "ruleSet": {"rules": [
+   {"id": "O", "priority": 0, "level": "ORDER", "benefit": {"type": "ORDER_THRESHOLD", "minGrossMinor": 5000, "amountMinor": 500}}]},
+ "cart": {"lines": [{"sku": "a", "category": "x", "unitPriceMinor": 4000, "quantity": 1}]},
+ "expected": {"totalMinor": 4000, "applied": [], "rejected": [{"rule": "O", "reason": "THRESHOLD_NOT_MET"}]}}

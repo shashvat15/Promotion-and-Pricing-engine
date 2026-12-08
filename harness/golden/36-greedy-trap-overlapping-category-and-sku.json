@@ -1,0 +1,13 @@
+{"description": "Any 2 pizzas for 1400 saves 400 (biggest single). Overlapping rules do better: 250 off margherita (beats its 30%) + 30% off pepperoni (300) = 550.",
+ "greedyIsWrong": true,
+ "ruleSet": {"rules": [
+   {"id": "MARG250", "priority": 0, "level": "ITEM", "scope": {"skus": ["margherita"]}, "benefit": {"type": "FIXED_OFF", "amountMinor": 250}},
+   {"id": "PIZZA30", "priority": 0, "level": "ITEM", "scope": {"categories": ["pizza"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 3000}},
+   {"id": "TWO-PIZZA", "priority": 0, "level": "ITEM", "benefit": {"type": "BUNDLE_PRICE", "bundlePriceMinor": 1400, "items": [
+     {"scope": {"categories": ["pizza"]}, "count": 2}]}}]},
+ "cart": {"lines": [
+   {"sku": "margherita", "category": "pizza", "unitPriceMinor": 800, "quantity": 1},
+   {"sku": "pepperoni", "category": "pizza", "unitPriceMinor": 1000, "quantity": 1}]},
+ "expected": {"totalMinor": 1250, "greedyTotalMinor": 1400,
+   "applied": [{"rule": "MARG250", "saving": 250, "units": ["margherita#1"]}, {"rule": "PIZZA30", "saving": 300, "units": ["pepperoni#1"]}],
+   "rejected": [{"rule": "TWO-PIZZA", "reason": "WORSE_TOTAL"}]}}

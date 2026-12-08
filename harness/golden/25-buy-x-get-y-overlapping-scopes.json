@@ -1,0 +1,9 @@
+{"description": "Buy 2 apparel, get a cap; caps are apparel too. Every mix saves 500; the tie-break prefers using more of the first SKU (cap), so cap#1, cap#2, shirt#1. 500 spreads 83/83/334 by price.",
+ "ruleSet": {"rules": [
+   {"id": "X", "priority": 0, "level": "ITEM", "benefit": {"type": "BUY_X_GET_Y",
+     "buy": {"scope": {"categories": ["apparel"]}, "count": 2}, "get": {"scope": {"skus": ["cap"]}, "count": 1}}}]},
+ "cart": {"lines": [
+   {"sku": "shirt", "category": "apparel", "unitPriceMinor": 2000, "quantity": 2},
+   {"sku": "cap", "category": "apparel", "unitPriceMinor": 500, "quantity": 2}]},
+ "expected": {"totalMinor": 4500, "applied": [{"rule": "X", "saving": 500, "units": ["cap#1", "cap#2", "shirt#1"]}], "rejected": [],
+   "lines": [{"sku": "shirt", "itemDiscountMinor": 334}, {"sku": "cap", "itemDiscountMinor": 166}]}}

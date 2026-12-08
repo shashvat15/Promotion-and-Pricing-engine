@@ -1,0 +1,8 @@
+{"description": "1500 off a 1000 cap is capped at 1000: the cap is free, never negative.",
+ "ruleSet": {"rules": [
+   {"id": "F", "priority": 0, "level": "ITEM", "scope": {"skus": ["cap"]}, "benefit": {"type": "FIXED_OFF", "amountMinor": 1500}}]},
+ "cart": {"lines": [
+   {"sku": "shirt", "category": "shirts", "unitPriceMinor": 2000, "quantity": 1},
+   {"sku": "cap", "category": "hats", "unitPriceMinor": 1000, "quantity": 1}]},
+ "expected": {"totalMinor": 2000, "applied": [{"rule": "F", "saving": 1000, "units": ["cap#1"]}], "rejected": [],
+   "lines": [{"sku": "cap", "itemDiscountMinor": 1000}, {"sku": "shirt", "itemDiscountMinor": 0}]}}

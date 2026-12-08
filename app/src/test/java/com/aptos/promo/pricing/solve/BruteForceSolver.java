@@ -13,7 +13,7 @@ import java.util.TreeMap;
  * components and no per-unit shortcut. Exponential, so only for tiny carts (≤ 8 units).
  * Never used on the request path.
  */
-final class BruteForceSolver {
+public final class BruteForceSolver {
 
     private final List<Application> candidates;
     private final int[] remaining;
@@ -27,7 +27,7 @@ final class BruteForceSolver {
         this.remaining = pool.counts();
     }
 
-    static Solution solve(UnitPool pool, List<Application> candidates) {
+    public static Solution solve(UnitPool pool, List<Application> candidates) {
         BruteForceSolver s = new BruteForceSolver(pool, candidates);
         s.best = new Solution(List.of(), 0, false);
         s.search();

@@ -1,0 +1,6 @@
+{"description": "Buy 2 get 1 needs 3 shirts; the cart has 2.",
+ "ruleSet": {"rules": [
+   {"id": "B2G1", "priority": 0, "level": "ITEM", "benefit": {"type": "BUY_X_GET_Y",
+     "buy": {"scope": {"skus": ["shirt"]}, "count": 2}, "get": {"scope": {"skus": ["shirt"]}, "count": 1}}}]},
+ "cart": {"lines": [{"sku": "shirt", "category": "shirts", "unitPriceMinor": 2000, "quantity": 2}]},
+ "expected": {"totalMinor": 4000, "applied": [], "rejected": [{"rule": "B2G1", "reason": "INSUFFICIENT_UNITS"}]}}

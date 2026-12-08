@@ -1,0 +1,8 @@
+{"description": "The once-per-30-days offer was already used, so only the unlimited 10% applies.",
+ "context": {"usedLimitKeys": ["coffee-100"]},
+ "ruleSet": {"rules": [
+   {"id": "L", "limitKey": "coffee-100", "priority": 0, "level": "ITEM", "scope": {"skus": ["latte"]},
+    "benefit": {"type": "FIXED_OFF", "amountMinor": 100}, "limit": {"type": "ONCE_PER_CUSTOMER_PER_DAYS", "days": 30}},
+   {"id": "U", "priority": 0, "level": "ITEM", "scope": {"skus": ["latte"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 1000}}]},
+ "cart": {"lines": [{"sku": "latte", "category": "coffee", "unitPriceMinor": 250, "quantity": 1}]},
+ "expected": {"totalMinor": 225, "applied": [{"rule": "U", "saving": 25}], "rejected": [{"rule": "L", "reason": "CUSTOMER_LIMIT_REACHED"}]}}

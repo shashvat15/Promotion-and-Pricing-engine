@@ -85,6 +85,7 @@ class CandidateGeneratorTest {
         assertThat(cheaper.applications()).extracting(Application::consumed, Application::savingMinor)
                 .containsExactly(tuple(List.of(1, 1), 500L));
         assertThat(dearer.applications()).isEmpty();
+        assertThat(dearer.fillable()).as("the units are there; the bundle just is not cheaper").isTrue();
     }
 
     @Test
@@ -94,6 +95,7 @@ class CandidateGeneratorTest {
         Candidates c = CandidateGenerator.generate(buyXGetY("X", skus("shirt"), 2, skus("cap"), 1), pool);
 
         assertThat(c.applications()).isEmpty();
+        assertThat(c.fillable()).isFalse();
     }
 
     @Test

@@ -1,0 +1,6 @@
+{"description": "A and B give the same saving and priority: the smaller rule id (A) wins, every time.",
+ "ruleSet": {"rules": [
+   {"id": "B", "priority": 0, "level": "ITEM", "scope": {"skus": ["shirt"]}, "benefit": {"type": "FIXED_OFF", "amountMinor": 100}},
+   {"id": "A", "priority": 0, "level": "ITEM", "scope": {"skus": ["shirt"]}, "benefit": {"type": "FIXED_OFF", "amountMinor": 100}}]},
+ "cart": {"lines": [{"sku": "shirt", "category": "shirts", "unitPriceMinor": 1000, "quantity": 1}]},
+ "expected": {"totalMinor": 900, "applied": [{"rule": "A", "saving": 100}], "rejected": [{"rule": "B", "reason": "WORSE_TOTAL"}]}}

@@ -461,7 +461,7 @@ never returned.
 | `EXCLUSIVE_WITH:<rule>` | Another rule in its exclusivity group was chosen |
 | `CONDITION_NOT_MET:<condition>` | For example, not the customer's Nth visit this month |
 | `THRESHOLD_NOT_MET` | Gross subtotal below the order-level threshold |
-| `INSUFFICIENT_UNITS` | Too few qualifying units to fill a bundle or buy X get Y (D12) |
+| `INSUFFICIENT_UNITS` | Too few qualifying units to fill a bundle or buy X get Y (D12). A fillable offer that saves nothing is `WORSE_TOTAL` (D33) |
 | `CUSTOMER_LIMIT_REACHED` | Once-per-30-days limit used or held by another redemption |
 
 The trace also carries `version`, `engineVersion` and `searchTruncated`.
@@ -539,7 +539,7 @@ as greedy, and is flagged `searchTruncated` in the trace.
 |---|---|---|---|
 | Unit | Each benefit, condition, allocator and tie-break is right in isolation | JUnit 5, AssertJ | Shirts and cap gives 3400; 1,000 over three lines gives 333, 333, 334; exclusivity picks the lower total; refund of the 334 line is 666 |
 | Property-based | The optimiser, spread and order stage hold for thousands of random carts | jqwik | B&B returns the identical winner as brute force (same total, priority score, applications and units per rule) on carts up to 8 units; B&B never worse than greedy; line discounts sum to the total; final total non-decreasing in item-level net (D9); same cart gives the same bytes twice |
-| Golden | Expected business answers | JUnit parameterised over JSON files | The 40-cart pack, including at least 8 greedy traps, expected values confirmed by brute force |
+| Golden | Expected business answers | JUnit parameterised over JSON files in `harness/golden/` | The 40-cart pack with 9 greedy traps. Hand-computed totals, applied/rejected lists and line amounts, each also confirmed by brute force; for traps, greedy's worse total is asserted too (D34) |
 | Architecture | The pure core stays pure | ArchUnit | `pricing.*` imports no Spring, JDBC, `java.time.Clock`, I/O, randomness, `now()` calls or hash-ordered collections (D32) |
 | Integration | Real Postgres behaviour, not mocks | Testcontainers (Postgres 16), Spring Boot test | 200 parallel claims on one customer give 1 winner and 1 CONFIRMED claim (D17); expired reservation can be claimed again; duplicate idempotency key returns the stored response; publish swaps atomically mid-load; crash mid-transaction leaves nothing |
 | System (harness) | The whole deployment under load and chaos | Docker Compose with 2 replicas, k6, invariant checker | Mid-load publish with no mixed-version quote; 200 old quotes replay to equal hashes; p95 under 50 ms; kill one replica during redemptions with no double claim |

@@ -16,4 +16,12 @@ curl localhost/actuator/health/readiness
 
 Prometheus: http://localhost:9090
 
+## Tests
+
+```sh
+cd app
+./mvnw test                          # everything (unit, property, golden, architecture)
+./mvnw test -Dtest=GoldenPackTest    # the 40-cart golden pack (harness/golden/)
+```
+
 _Work in progress: API, tests and known limits are added phase by phase._

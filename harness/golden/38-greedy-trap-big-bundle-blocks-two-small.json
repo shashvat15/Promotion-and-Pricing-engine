@@ -1,0 +1,17 @@
+{"description": "a+b+c bundle saves 300 (biggest single) but uses c. a+b (200) and c+d (200) together save 400.",
+ "greedyIsWrong": true,
+ "ruleSet": {"rules": [
+   {"id": "B1", "priority": 0, "level": "ITEM", "benefit": {"type": "BUNDLE_PRICE", "bundlePriceMinor": 900, "items": [
+     {"scope": {"skus": ["item-a"]}, "count": 1}, {"scope": {"skus": ["item-b"]}, "count": 1}, {"scope": {"skus": ["item-c"]}, "count": 1}]}},
+   {"id": "B2", "priority": 0, "level": "ITEM", "benefit": {"type": "BUNDLE_PRICE", "bundlePriceMinor": 700, "items": [
+     {"scope": {"skus": ["item-a"]}, "count": 1}, {"scope": {"skus": ["item-b"]}, "count": 1}]}},
+   {"id": "B3", "priority": 0, "level": "ITEM", "benefit": {"type": "BUNDLE_PRICE", "bundlePriceMinor": 400, "items": [
+     {"scope": {"skus": ["item-c"]}, "count": 1}, {"scope": {"skus": ["item-d"]}, "count": 1}]}}]},
+ "cart": {"lines": [
+   {"sku": "item-a", "category": "x", "unitPriceMinor": 500, "quantity": 1},
+   {"sku": "item-b", "category": "x", "unitPriceMinor": 400, "quantity": 1},
+   {"sku": "item-c", "category": "x", "unitPriceMinor": 300, "quantity": 1},
+   {"sku": "item-d", "category": "x", "unitPriceMinor": 300, "quantity": 1}]},
+ "expected": {"totalMinor": 1100, "greedyTotalMinor": 1200,
+   "applied": [{"rule": "B2", "saving": 200, "units": ["item-a#1", "item-b#1"]}, {"rule": "B3", "saving": 200, "units": ["item-c#1", "item-d#1"]}],
+   "rejected": [{"rule": "B1", "reason": "WORSE_TOTAL"}]}}

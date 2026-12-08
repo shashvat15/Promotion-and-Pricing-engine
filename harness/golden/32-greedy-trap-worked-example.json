@@ -1,0 +1,11 @@
+{"description": "The problem's example. X (buy 2 shirts get the cap, saves 1000) is the biggest single saving, so greedy takes it and gets 4000. Optimum: Y 40% on both shirts = 1600, total 3400.",
+ "greedyIsWrong": true,
+ "ruleSet": {"rules": [
+   {"id": "X", "priority": 0, "level": "ITEM", "benefit": {"type": "BUY_X_GET_Y",
+     "buy": {"scope": {"skus": ["shirt"]}, "count": 2}, "get": {"scope": {"skus": ["cap"]}, "count": 1}}},
+   {"id": "Y", "priority": 0, "level": "ITEM", "scope": {"categories": ["shirts"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 4000}}]},
+ "cart": {"lines": [
+   {"sku": "shirt", "category": "shirts", "unitPriceMinor": 2000, "quantity": 2},
+   {"sku": "cap", "category": "hats", "unitPriceMinor": 1000, "quantity": 1}]},
+ "expected": {"totalMinor": 3400, "greedyTotalMinor": 4000,
+   "applied": [{"rule": "Y", "saving": 1600, "units": ["shirt#1", "shirt#2"]}], "rejected": [{"rule": "X", "reason": "WORSE_TOTAL"}]}}

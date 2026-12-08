@@ -32,9 +32,10 @@ public final class ItemSearch {
         for (Rule rule : rules) {
             Candidates c = CandidateGenerator.generate(rule, pool);
             capped |= c.capped();
-            if (c.applications().isEmpty()) {
+            if (!c.fillable()) {
                 cannotBeApplied.add(rule.id());
-            } else {
+            }
+            if (!c.applications().isEmpty()) {
                 candidatesByRule.put(rule.id(), c.applications());
             }
         }

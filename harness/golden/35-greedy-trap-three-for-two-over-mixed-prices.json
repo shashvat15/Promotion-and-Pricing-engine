@@ -1,0 +1,12 @@
+{"description": "3-for-2 on tees with 3 x 1000 and 3 x 300, plus 40% off the 1000 tee. Greedy: 3-for-2 on the dear tees (1000) then the cheap ones (300) = 1300. Optimum: 40% on the dear tees (1200) + 3-for-2 on the cheap ones (300) = 1500.",
+ "greedyIsWrong": true,
+ "ruleSet": {"rules": [
+   {"id": "B2G1", "priority": 0, "level": "ITEM", "benefit": {"type": "BUY_X_GET_Y",
+     "buy": {"scope": {"categories": ["tees"]}, "count": 2}, "get": {"scope": {"categories": ["tees"]}, "count": 1}}},
+   {"id": "PREMIUM", "priority": 0, "level": "ITEM", "scope": {"skus": ["tee-a"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 4000}}]},
+ "cart": {"lines": [
+   {"sku": "tee-a", "category": "tees", "unitPriceMinor": 1000, "quantity": 3},
+   {"sku": "tee-b", "category": "tees", "unitPriceMinor": 300, "quantity": 3}]},
+ "expected": {"totalMinor": 2400, "greedyTotalMinor": 2600,
+   "applied": [{"rule": "B2G1", "saving": 300, "units": ["tee-b#1", "tee-b#2", "tee-b#3"]},
+               {"rule": "PREMIUM", "saving": 1200, "units": ["tee-a#1", "tee-a#2", "tee-a#3"]}], "rejected": []}}

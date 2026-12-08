@@ -1,0 +1,10 @@
+{"description": "Burger 300 + fries 150 + drink 100 for 450: saves 100, spread 55/27/18 by largest remainder.",
+ "ruleSet": {"rules": [
+   {"id": "MEAL", "priority": 0, "level": "ITEM", "benefit": {"type": "BUNDLE_PRICE", "bundlePriceMinor": 450, "items": [
+     {"scope": {"skus": ["burger"]}, "count": 1}, {"scope": {"skus": ["fries"]}, "count": 1}, {"scope": {"skus": ["drink"]}, "count": 1}]}}]},
+ "cart": {"lines": [
+   {"sku": "burger", "category": "mains", "unitPriceMinor": 300, "quantity": 1},
+   {"sku": "fries", "category": "sides", "unitPriceMinor": 150, "quantity": 1},
+   {"sku": "drink", "category": "drinks", "unitPriceMinor": 100, "quantity": 1}]},
+ "expected": {"totalMinor": 450, "applied": [{"rule": "MEAL", "saving": 100, "units": ["burger#1", "drink#1", "fries#1"]}], "rejected": [],
+   "lines": [{"sku": "burger", "itemDiscountMinor": 55}, {"sku": "fries", "itemDiscountMinor": 27}, {"sku": "drink", "itemDiscountMinor": 18}]}}

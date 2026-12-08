@@ -1,0 +1,9 @@
+{"description": "Buy 2 shirts get the cap free (1000). Saving spread 400/400/200 so a returned shirt claws back 400.",
+ "ruleSet": {"rules": [
+   {"id": "X", "priority": 0, "level": "ITEM", "benefit": {"type": "BUY_X_GET_Y",
+     "buy": {"scope": {"skus": ["shirt"]}, "count": 2}, "get": {"scope": {"skus": ["cap"]}, "count": 1}}}]},
+ "cart": {"lines": [
+   {"sku": "shirt", "category": "shirts", "unitPriceMinor": 2000, "quantity": 2},
+   {"sku": "cap", "category": "hats", "unitPriceMinor": 1000, "quantity": 1}]},
+ "expected": {"totalMinor": 4000, "applied": [{"rule": "X", "saving": 1000, "units": ["cap#1", "shirt#1", "shirt#2"]}], "rejected": [],
+   "lines": [{"sku": "shirt", "itemDiscountMinor": 800}, {"sku": "cap", "itemDiscountMinor": 200}]}}

@@ -1,0 +1,8 @@
+{"description": "15% per unit, half-up: 1999 -> 299.85 -> 300; 30 -> 4.5 -> 5. Saving 305 off 2029.",
+ "ruleSet": {"rules": [
+   {"id": "P", "priority": 0, "level": "ITEM", "scope": {"categories": ["tees"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 1500}}]},
+ "cart": {"lines": [
+   {"sku": "tee-a", "category": "tees", "unitPriceMinor": 1999, "quantity": 1},
+   {"sku": "tee-b", "category": "tees", "unitPriceMinor": 30, "quantity": 1}]},
+ "expected": {"totalMinor": 1724, "applied": [{"rule": "P", "saving": 305, "units": ["tee-a#1", "tee-b#1"]}], "rejected": [],
+   "lines": [{"sku": "tee-a", "itemDiscountMinor": 300}, {"sku": "tee-b", "itemDiscountMinor": 5}]}}

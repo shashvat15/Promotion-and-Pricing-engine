@@ -1,0 +1,13 @@
+{"description": "Combo (150) and 30% off (150 on a burger) tie for biggest single; greedy takes the combo, which locks the group: 2 combos = 300. Optimum uses the group's other rule: 30% on everything = 450.",
+ "greedyIsWrong": true,
+ "ruleSet": {"rules": [
+   {"id": "A-COMBO", "priority": 0, "exclusivityGroup": "LUNCH", "level": "ITEM", "benefit": {"type": "BUNDLE_PRICE", "bundlePriceMinor": 600, "items": [
+     {"scope": {"skus": ["burger"]}, "count": 1}, {"scope": {"skus": ["fries"]}, "count": 1}]}},
+   {"id": "B-PCT", "priority": 0, "exclusivityGroup": "LUNCH", "level": "ITEM", "scope": {"skus": ["burger", "fries"]},
+    "benefit": {"type": "PERCENT_OFF", "basisPoints": 3000}}]},
+ "cart": {"lines": [
+   {"sku": "burger", "category": "mains", "unitPriceMinor": 500, "quantity": 2},
+   {"sku": "fries", "category": "sides", "unitPriceMinor": 250, "quantity": 2}]},
+ "expected": {"totalMinor": 1050, "greedyTotalMinor": 1200,
+   "applied": [{"rule": "B-PCT", "saving": 450, "units": ["burger#1", "burger#2", "fries#1", "fries#2"]}],
+   "rejected": [{"rule": "A-COMBO", "reason": "EXCLUSIVE_WITH:B-PCT"}]}}

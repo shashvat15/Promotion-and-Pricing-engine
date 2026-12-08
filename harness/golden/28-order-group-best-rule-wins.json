@@ -1,0 +1,7 @@
+{"description": "One order group: 10% of 4000 = 400 loses to 500 flat.",
+ "ruleSet": {"rules": [
+   {"id": "O-FLAT", "priority": 0, "exclusivityGroup": "ORDER-G", "level": "ORDER", "benefit": {"type": "ORDER_THRESHOLD", "minGrossMinor": 0, "amountMinor": 500}},
+   {"id": "O-TEN", "priority": 0, "exclusivityGroup": "ORDER-G", "level": "ORDER", "benefit": {"type": "ORDER_THRESHOLD", "minGrossMinor": 0, "basisPoints": 1000}}]},
+ "cart": {"lines": [{"sku": "a", "category": "x", "unitPriceMinor": 4000, "quantity": 1}]},
+ "expected": {"totalMinor": 3500, "applied": [{"rule": "O-FLAT", "saving": 500, "units": []}],
+   "rejected": [{"rule": "O-TEN", "reason": "EXCLUSIVE_WITH:O-FLAT"}]}}

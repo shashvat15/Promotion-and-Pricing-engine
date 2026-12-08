@@ -1,0 +1,13 @@
+{"description": "Shirts+cap and socks share no rule: solved separately. Y on shirts 1600 + sock bundle 200.",
+ "ruleSet": {"rules": [
+   {"id": "SOCKS", "priority": 0, "level": "ITEM", "benefit": {"type": "BUNDLE_PRICE", "bundlePriceMinor": 1000, "items": [
+     {"scope": {"skus": ["sock"]}, "count": 4}]}},
+   {"id": "X", "priority": 0, "level": "ITEM", "benefit": {"type": "BUY_X_GET_Y",
+     "buy": {"scope": {"skus": ["shirt"]}, "count": 2}, "get": {"scope": {"skus": ["cap"]}, "count": 1}}},
+   {"id": "Y", "priority": 0, "level": "ITEM", "scope": {"categories": ["shirts"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 4000}}]},
+ "cart": {"lines": [
+   {"sku": "cap", "category": "hats", "unitPriceMinor": 1000, "quantity": 1},
+   {"sku": "shirt", "category": "shirts", "unitPriceMinor": 2000, "quantity": 2},
+   {"sku": "sock", "category": "socks", "unitPriceMinor": 300, "quantity": 4}]},
+ "expected": {"totalMinor": 4400, "applied": [{"rule": "SOCKS", "saving": 200}, {"rule": "Y", "saving": 1600}],
+   "rejected": [{"rule": "X", "reason": "WORSE_TOTAL"}]}}

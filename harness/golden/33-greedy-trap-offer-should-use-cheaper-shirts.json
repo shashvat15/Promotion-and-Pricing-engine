@@ -1,0 +1,13 @@
+{"description": "Buy 2 shirts get the cap (1000) plus 20% off shirt-a (600 each). Greedy fills the offer with the dear shirt-a pair and loses the 20%: 1000 off. Optimum fills it with shirt-b: 1000 + 1200 = 2200 off.",
+ "greedyIsWrong": true,
+ "ruleSet": {"rules": [
+   {"id": "X", "priority": 0, "level": "ITEM", "benefit": {"type": "BUY_X_GET_Y",
+     "buy": {"scope": {"categories": ["shirts"]}, "count": 2}, "get": {"scope": {"skus": ["cap"]}, "count": 1}}},
+   {"id": "Y", "priority": 0, "level": "ITEM", "scope": {"skus": ["shirt-a"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 2000}}]},
+ "cart": {"lines": [
+   {"sku": "cap", "category": "hats", "unitPriceMinor": 1000, "quantity": 1},
+   {"sku": "shirt-a", "category": "shirts", "unitPriceMinor": 3000, "quantity": 2},
+   {"sku": "shirt-b", "category": "shirts", "unitPriceMinor": 2000, "quantity": 2}]},
+ "expected": {"totalMinor": 8800, "greedyTotalMinor": 10000,
+   "applied": [{"rule": "X", "saving": 1000, "units": ["cap#1", "shirt-b#1", "shirt-b#2"]},
+               {"rule": "Y", "saving": 1200, "units": ["shirt-a#1", "shirt-a#2"]}], "rejected": []}}

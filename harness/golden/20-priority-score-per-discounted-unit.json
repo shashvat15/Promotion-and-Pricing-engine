@@ -1,0 +1,8 @@
+{"description": "Both save 400. Bundle priority 50 x 2 units = 100 beats per-unit priority 30 x 2 = 60 (D27).",
+ "ruleSet": {"rules": [
+   {"id": "EACH", "priority": 30, "level": "ITEM", "scope": {"skus": ["shirt"]}, "benefit": {"type": "FIXED_OFF", "amountMinor": 200}},
+   {"id": "PAIR", "priority": 50, "level": "ITEM", "benefit": {"type": "BUNDLE_PRICE", "bundlePriceMinor": 1600, "items": [
+     {"scope": {"skus": ["shirt"]}, "count": 2}]}}]},
+ "cart": {"lines": [{"sku": "shirt", "category": "shirts", "unitPriceMinor": 1000, "quantity": 2}]},
+ "expected": {"totalMinor": 1600, "applied": [{"rule": "PAIR", "saving": 400, "units": ["shirt#1", "shirt#2"]}],
+   "rejected": [{"rule": "EACH", "reason": "WORSE_TOTAL"}]}}

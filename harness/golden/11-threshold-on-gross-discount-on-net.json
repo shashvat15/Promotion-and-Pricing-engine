@@ -1,0 +1,6 @@
+{"description": "Gross 6000 meets the 5000 threshold even though 50% off brings net to 3000; 10% is taken from net: 300.",
+ "ruleSet": {"rules": [
+   {"id": "H", "priority": 0, "level": "ITEM", "scope": {"skus": ["shirt"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 5000}},
+   {"id": "O", "priority": 0, "level": "ORDER", "benefit": {"type": "ORDER_THRESHOLD", "minGrossMinor": 5000, "basisPoints": 1000}}]},
+ "cart": {"lines": [{"sku": "shirt", "category": "shirts", "unitPriceMinor": 6000, "quantity": 1}]},
+ "expected": {"totalMinor": 2700, "applied": [{"rule": "H", "saving": 3000, "units": ["shirt#1"]}, {"rule": "O", "saving": 300, "units": []}], "rejected": []}}

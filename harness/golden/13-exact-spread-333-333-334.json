@@ -1,0 +1,9 @@
+{"description": "1000 off over three 1000 lines: 333, 333, 334 (largest remainder, tie to the last line). Returning line c refunds 666.",
+ "ruleSet": {"rules": [
+   {"id": "O", "priority": 0, "level": "ORDER", "benefit": {"type": "ORDER_THRESHOLD", "minGrossMinor": 0, "amountMinor": 1000}}]},
+ "cart": {"lines": [
+   {"sku": "a", "category": "x", "unitPriceMinor": 1000, "quantity": 1},
+   {"sku": "b", "category": "x", "unitPriceMinor": 1000, "quantity": 1},
+   {"sku": "c", "category": "x", "unitPriceMinor": 1000, "quantity": 1}]},
+ "expected": {"totalMinor": 2000, "applied": [{"rule": "O", "saving": 1000, "units": []}], "rejected": [],
+   "lines": [{"sku": "a", "orderDiscountShareMinor": 333}, {"sku": "b", "orderDiscountShareMinor": 333}, {"sku": "c", "orderDiscountShareMinor": 334}]}}

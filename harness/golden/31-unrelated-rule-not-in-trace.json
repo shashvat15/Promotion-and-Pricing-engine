@@ -1,0 +1,5 @@
+{"description": "A shoes rule never touches a shirts cart, so it is not even listed in the trace.",
+ "ruleSet": {"rules": [
+   {"id": "SHOES", "priority": 0, "level": "ITEM", "scope": {"categories": ["shoes"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 2000}}]},
+ "cart": {"lines": [{"sku": "shirt", "category": "shirts", "unitPriceMinor": 2000, "quantity": 1}]},
+ "expected": {"totalMinor": 2000, "applied": [], "rejected": []}}

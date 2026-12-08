@@ -1,0 +1,10 @@
+{"description": "3-for-2 on tees 1000/800/600: the 600 tee is free. Saving spread by price: 250/200/150.",
+ "ruleSet": {"rules": [
+   {"id": "B2G1", "priority": 0, "level": "ITEM", "benefit": {"type": "BUY_X_GET_Y",
+     "buy": {"scope": {"categories": ["tees"]}, "count": 2}, "get": {"scope": {"categories": ["tees"]}, "count": 1}}}]},
+ "cart": {"lines": [
+   {"sku": "tee-a", "category": "tees", "unitPriceMinor": 1000, "quantity": 1},
+   {"sku": "tee-b", "category": "tees", "unitPriceMinor": 800, "quantity": 1},
+   {"sku": "tee-c", "category": "tees", "unitPriceMinor": 600, "quantity": 1}]},
+ "expected": {"totalMinor": 1800, "applied": [{"rule": "B2G1", "saving": 600, "units": ["tee-a#1", "tee-b#1", "tee-c#1"]}], "rejected": [],
+   "lines": [{"sku": "tee-a", "itemDiscountMinor": 250}, {"sku": "tee-b", "itemDiscountMinor": 200}, {"sku": "tee-c", "itemDiscountMinor": 150}]}}

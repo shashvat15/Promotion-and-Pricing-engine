@@ -50,10 +50,12 @@ public final class CandidateGenerator {
 
     private static Candidates perUnit(Rule rule, UnitPool pool, ToLongFunction<Long> savingForPrice) {
         List<Application> apps = new ArrayList<>();
+        boolean fillable = false;
         for (int i = 0; i < pool.size(); i++) {
             if (!pool.matches(rule.scope(), i)) {
                 continue;
             }
+            fillable = true;
             long saving = savingForPrice.applyAsLong(pool.get(i).unitPriceMinor());
             if (saving > 0) {
                 int[] used = new int[pool.size()];
@@ -61,7 +63,7 @@ public final class CandidateGenerator {
                 apps.add(new Application(rule, toList(used), saving));
             }
         }
-        return new Candidates(apps, false);
+        return new Candidates(apps, fillable, false);
     }
 
     private static Candidates multiUnit(Rule rule, UnitPool pool, List<BundleSlot> slots,
@@ -74,7 +76,7 @@ public final class CandidateGenerator {
                 apps.add(new Application(rule, toList(used), saving));
             }
         }
-        return new Candidates(apps, mixes.capped());
+        return new Candidates(apps, !mixes.mixes().isEmpty(), mixes.capped());
     }
 
     /** The {@code getCount} cheapest units in the mix that the get scope accepts are free (D11). */

@@ -1,0 +1,7 @@
+{"description": "Two confirmed orders this month: this is visit 3, so the 3rd-visit 20% applies.",
+ "context": {"month": "2026-12", "confirmedOrdersThisMonth": 2},
+ "ruleSet": {"rules": [
+   {"id": "V", "priority": 0, "level": "ITEM", "scope": {"categories": ["coffee"]},
+    "conditions": [{"type": "NTH_VISIT_IN_MONTH", "n": 3}], "benefit": {"type": "PERCENT_OFF", "basisPoints": 2000}}]},
+ "cart": {"lines": [{"sku": "latte", "category": "coffee", "unitPriceMinor": 250, "quantity": 2}]},
+ "expected": {"totalMinor": 400, "applied": [{"rule": "V", "saving": 100}], "rejected": []}}

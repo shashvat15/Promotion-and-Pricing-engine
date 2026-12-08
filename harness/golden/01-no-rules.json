@@ -1,0 +1,4 @@
+{"description": "No rules: the cart costs its gross price.",
+ "ruleSet": {"rules": []},
+ "cart": {"lines": [{"sku": "shirt", "category": "shirts", "unitPriceMinor": 2000, "quantity": 1}]},
+ "expected": {"totalMinor": 2000, "applied": [], "rejected": []}}

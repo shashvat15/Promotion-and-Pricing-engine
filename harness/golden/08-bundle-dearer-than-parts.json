@@ -1,0 +1,9 @@
+{"description": "A 600 bundle over 550 of parts saves nothing: not applied, traced WORSE_TOTAL (units were there).",
+ "ruleSet": {"rules": [
+   {"id": "MEAL", "priority": 0, "level": "ITEM", "benefit": {"type": "BUNDLE_PRICE", "bundlePriceMinor": 600, "items": [
+     {"scope": {"skus": ["burger"]}, "count": 1}, {"scope": {"skus": ["fries"]}, "count": 1}, {"scope": {"skus": ["drink"]}, "count": 1}]}}]},
+ "cart": {"lines": [
+   {"sku": "burger", "category": "mains", "unitPriceMinor": 300, "quantity": 1},
+   {"sku": "fries", "category": "sides", "unitPriceMinor": 150, "quantity": 1},
+   {"sku": "drink", "category": "drinks", "unitPriceMinor": 100, "quantity": 1}]},
+ "expected": {"totalMinor": 550, "applied": [], "rejected": [{"rule": "MEAL", "reason": "WORSE_TOTAL"}]}}

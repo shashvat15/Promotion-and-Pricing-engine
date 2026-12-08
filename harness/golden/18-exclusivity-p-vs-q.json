@@ -1,0 +1,6 @@
+{"description": "P (10%) and Q (15%) share a group: only Q applies, P is EXCLUSIVE_WITH:Q.",
+ "ruleSet": {"rules": [
+   {"id": "P", "priority": 0, "exclusivityGroup": "G", "level": "ITEM", "scope": {"categories": ["shirts"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 1000}},
+   {"id": "Q", "priority": 0, "exclusivityGroup": "G", "level": "ITEM", "scope": {"categories": ["shirts"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 1500}}]},
+ "cart": {"lines": [{"sku": "shirt", "category": "shirts", "unitPriceMinor": 2000, "quantity": 2}]},
+ "expected": {"totalMinor": 3400, "applied": [{"rule": "Q", "saving": 600}], "rejected": [{"rule": "P", "reason": "EXCLUSIVE_WITH:Q"}]}}

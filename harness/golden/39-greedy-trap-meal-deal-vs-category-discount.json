@@ -1,0 +1,13 @@
+{"description": "Meal deal (burger+fries+drink for 750) saves 250 in one go; 30% off all food saves 150 + 90 + 60 = 300.",
+ "greedyIsWrong": true,
+ "ruleSet": {"rules": [
+   {"id": "FOOD30", "priority": 0, "level": "ITEM", "scope": {"categories": ["food"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 3000}},
+   {"id": "MEAL", "priority": 0, "level": "ITEM", "benefit": {"type": "BUNDLE_PRICE", "bundlePriceMinor": 750, "items": [
+     {"scope": {"skus": ["burger"]}, "count": 1}, {"scope": {"skus": ["fries"]}, "count": 1}, {"scope": {"skus": ["drink"]}, "count": 1}]}}]},
+ "cart": {"lines": [
+   {"sku": "burger", "category": "food", "unitPriceMinor": 500, "quantity": 1},
+   {"sku": "fries", "category": "food", "unitPriceMinor": 300, "quantity": 1},
+   {"sku": "drink", "category": "food", "unitPriceMinor": 200, "quantity": 1}]},
+ "expected": {"totalMinor": 700, "greedyTotalMinor": 750,
+   "applied": [{"rule": "FOOD30", "saving": 300, "units": ["burger#1", "drink#1", "fries#1"]}],
+   "rejected": [{"rule": "MEAL", "reason": "WORSE_TOTAL"}]}}

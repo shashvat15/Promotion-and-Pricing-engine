@@ -1,0 +1,6 @@
+{"description": "Ungrouped order rules stack: 5% of 10000 = 500 plus 300 fixed = 800.",
+ "ruleSet": {"rules": [
+   {"id": "O-FIX", "priority": 0, "level": "ORDER", "benefit": {"type": "ORDER_THRESHOLD", "minGrossMinor": 0, "amountMinor": 300}},
+   {"id": "O-PCT", "priority": 0, "level": "ORDER", "benefit": {"type": "ORDER_THRESHOLD", "minGrossMinor": 0, "basisPoints": 500}}]},
+ "cart": {"lines": [{"sku": "a", "category": "x", "unitPriceMinor": 10000, "quantity": 1}]},
+ "expected": {"totalMinor": 9200, "applied": [{"rule": "O-FIX", "saving": 300, "units": []}, {"rule": "O-PCT", "saving": 500, "units": []}], "rejected": []}}

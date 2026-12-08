@@ -1,0 +1,11 @@
+{"description": "19:00 UTC on 30 Nov is 00:30 on 1 Dec in India: November's 2 visits do not count, so this is December visit 1.",
+ "quoteTime": "2026-11-30T19:00:00Z",
+ "context": {"month": "2026-11", "confirmedOrdersThisMonth": 2},
+ "ruleSet": {"rules": [
+   {"id": "FIRST", "priority": 0, "level": "ITEM", "scope": {"categories": ["coffee"]},
+    "conditions": [{"type": "NTH_VISIT_IN_MONTH", "n": 1}], "benefit": {"type": "PERCENT_OFF", "basisPoints": 2000}},
+   {"id": "THIRD", "priority": 0, "level": "ITEM", "scope": {"categories": ["coffee"]},
+    "conditions": [{"type": "NTH_VISIT_IN_MONTH", "n": 3}], "benefit": {"type": "PERCENT_OFF", "basisPoints": 5000}}]},
+ "cart": {"lines": [{"sku": "latte", "category": "coffee", "unitPriceMinor": 250, "quantity": 2}]},
+ "expected": {"totalMinor": 400, "applied": [{"rule": "FIRST", "saving": 100}],
+   "rejected": [{"rule": "THIRD", "reason": "CONDITION_NOT_MET:NTH_VISIT_IN_MONTH"}]}}

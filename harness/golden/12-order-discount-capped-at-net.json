@@ -1,0 +1,6 @@
+{"description": "Items already free (net 0): a 500 order discount has nothing to take, so it saves nothing.",
+ "ruleSet": {"rules": [
+   {"id": "FREE", "priority": 0, "level": "ITEM", "scope": {"skus": ["shirt"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 10000}},
+   {"id": "O", "priority": 0, "level": "ORDER", "benefit": {"type": "ORDER_THRESHOLD", "minGrossMinor": 0, "amountMinor": 500}}]},
+ "cart": {"lines": [{"sku": "shirt", "category": "shirts", "unitPriceMinor": 1000, "quantity": 1}]},
+ "expected": {"totalMinor": 0, "applied": [{"rule": "FREE", "saving": 1000, "units": ["shirt#1"]}], "rejected": [{"rule": "O", "reason": "WORSE_TOTAL"}]}}

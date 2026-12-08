@@ -1,0 +1,5 @@
+{"description": "10% off one SKU applies to every unit: 2 x 200 = 400 off 4000.",
+ "ruleSet": {"rules": [
+   {"id": "Y", "priority": 0, "level": "ITEM", "scope": {"skus": ["shirt"]}, "benefit": {"type": "PERCENT_OFF", "basisPoints": 1000}}]},
+ "cart": {"lines": [{"sku": "shirt", "category": "shirts", "unitPriceMinor": 2000, "quantity": 2}]},
+ "expected": {"totalMinor": 3600, "applied": [{"rule": "Y", "saving": 400, "units": ["shirt#1", "shirt#2"]}], "rejected": []}}

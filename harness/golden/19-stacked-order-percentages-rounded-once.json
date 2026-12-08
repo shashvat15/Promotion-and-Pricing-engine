@@ -1,0 +1,6 @@
+{"description": "Two 10% order rules on net 5: rounded separately 1 + 1 = 2; rounded once 20% of 5 = 1. The single paisa goes to the later rule.",
+ "ruleSet": {"rules": [
+   {"id": "O1", "priority": 0, "level": "ORDER", "benefit": {"type": "ORDER_THRESHOLD", "minGrossMinor": 0, "basisPoints": 1000}},
+   {"id": "O2", "priority": 0, "level": "ORDER", "benefit": {"type": "ORDER_THRESHOLD", "minGrossMinor": 0, "basisPoints": 1000}}]},
+ "cart": {"lines": [{"sku": "mint", "category": "sweets", "unitPriceMinor": 5, "quantity": 1}]},
+ "expected": {"totalMinor": 4, "applied": [{"rule": "O1", "saving": 0, "units": []}, {"rule": "O2", "saving": 1, "units": []}], "rejected": []}}
