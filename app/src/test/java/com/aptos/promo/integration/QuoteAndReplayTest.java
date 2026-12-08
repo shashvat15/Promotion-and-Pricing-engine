@@ -64,6 +64,22 @@ class QuoteAndReplayTest extends IntegrationTest {
         assertThat(r.getStatusCode().value()).isEqualTo(400);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    io.micrometer.core.instrument.MeterRegistry meters;
+
+    @Test
+    void everyPricingRunRecordsSearchMetrics() {
+        // Boot tests disable the Prometheus exporter, so check the meters themselves; the scrape is checked on the stack.
+        long before = meters.get("pricing.search.nodes").summary().count();
+
+        post("/quotes", CART);
+
+        assertThat(meters.get("pricing.search.nodes").summary().count()).isEqualTo(before + 1);
+        assertThat(meters.get("pricing.search.components").summary().count()).isPositive();
+        assertThat(meters.get("pricing.search.truncated").tag("reason", "node_budget").counter()).isNotNull();
+        assertThat(meters.get("pricing.search.truncated").tag("reason", "candidate_cap").counter()).isNotNull();
+    }
+
     @Test
     void replayOfAnUnknownQuoteIs404() {
         assertThat(http.getForEntity("/quotes/" + UUID.randomUUID() + "/replay", String.class).getStatusCode().value())

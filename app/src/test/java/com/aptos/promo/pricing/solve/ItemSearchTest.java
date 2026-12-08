@@ -146,6 +146,22 @@ class ItemSearchTest {
         SearchResult r = ItemSearch.solve(pool, rules, 0);
 
         assertThat(r.solution().truncated()).isTrue();
+        assertThat(r.nodeBudgetHit()).isTrue();
+        assertThat(r.candidateCapHit()).isFalse();
         assertThat(r.solution().savingMinor()).isEqualTo(1000);  // greedy's answer, nothing worse
+    }
+
+    @Test
+    void hittingTheCandidateCapIsReportedSeparatelyFromTheNodeBudget() {
+        // 30 SKUs in one category and a 3-unit bundle: more mixes than the candidate cap (D21).
+        List<CartLine> lines = new ArrayList<>();
+        IntStream.range(0, 30).forEach(i -> lines.add(line("sku-%02d".formatted(i), "food", 1000 + i, 3)));
+        UnitPool pool = pool(lines.toArray(CartLine[]::new));
+
+        SearchResult r = ItemSearch.solve(pool, List.of(bundle("MEAL", 1, slot(categories("food"), 3))),
+                BranchAndBoundSolver.DEFAULT_NODE_BUDGET);
+
+        assertThat(r.candidateCapHit()).isTrue();
+        assertThat(r.solution().truncated()).isTrue();
     }
 }

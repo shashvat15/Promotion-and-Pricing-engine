@@ -44,14 +44,15 @@ public final class ItemSearch {
         List<Application> applications = new ArrayList<>();
         long saving = 0;
         long nodes = 0;
-        boolean truncated = capped;
+        boolean budgetHit = false;
         for (Component component : components) {
             BranchAndBoundSolver.Search s = BranchAndBoundSolver.solve(pool, component, nodeBudget - nodes);
             applications.addAll(s.solution().applications());
             saving += s.solution().savingMinor();
             nodes += s.nodes();
-            truncated |= s.solution().truncated();
+            budgetHit |= s.solution().truncated();
         }
-        return new SearchResult(new Solution(applications, saving, truncated), nodes, components.size(), cannotBeApplied);
+        return new SearchResult(new Solution(applications, saving, budgetHit || capped), nodes, components.size(),
+                budgetHit, capped, cannotBeApplied);
     }
 }

@@ -22,6 +22,11 @@ server:
   shutdown: graceful
 
 management:
+  metrics:
+    distribution:
+      # Latency histograms per endpoint, so Prometheus can compute p95/p99 across both replicas.
+      percentiles-histogram:
+        http.server.requests: true
   endpoints:
     web:
       exposure:

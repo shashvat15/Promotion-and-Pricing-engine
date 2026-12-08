@@ -43,13 +43,15 @@ public class QuotePricer {
     private final RuleRegistry registry;
     private final QuoteRepository quotes;
     private final PricingEngine engine;
+    private final PricingMetrics metrics;
 
     public QuotePricer(CustomerContextRepository inputs, RuleRegistry registry, QuoteRepository quotes,
-                       PricingEngine engine) {
+                       PricingEngine engine, PricingMetrics metrics) {
         this.inputs = inputs;
         this.registry = registry;
         this.quotes = quotes;
         this.engine = engine;
+        this.metrics = metrics;
     }
 
     /** A new basis: database now(), the version in force at that now() (D43), fresh customer context. */
@@ -67,7 +69,9 @@ public class QuotePricer {
     public PricingOutcome price(Basis b, SortedSet<String> moreExcluded) {
         SortedSet<String> excluded = new TreeSet<>(b.excluded());
         excluded.addAll(moreExcluded);
-        return engine.price(b.rules(), b.cart(), b.customer(), b.at(), excluded);
+        PricingOutcome outcome = engine.price(b.rules(), b.cart(), b.customer(), b.at(), excluded);
+        metrics.record(outcome);
+        return outcome;
     }
 
     /** Stores a priced cart as a quote so it can be replayed; returns the new quote id. */

@@ -119,7 +119,8 @@ public final class PricingEngine {
         // 5. Never let a price out that does not add up; then fix its bytes and hash.
         InvariantGuard.check(cart, result);
         String json = CanonicalJson.write(result);
-        return new PricingOutcome(result, json, ResultHasher.sha256(json), search.nodes());
+        return new PricingOutcome(result, json, ResultHasher.sha256(json), search.nodes(), search.components(),
+                search.nodeBudgetHit(), search.candidateCapHit());
     }
 
     /** Conditions first, then limits; rejected rules go to the trace, the rest are returned. */
